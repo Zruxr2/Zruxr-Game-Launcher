@@ -1,14 +1,25 @@
 {
   "name": "zruxr",
   "productName": "Zruxr",
-  "version": "1.2.7",
+  "version": "3.0.0",
   "description": "Zruxr - a simple launcher for your own game files.",
   "author": "Zruxr",
   "license": "MIT",
   "homepage": "https://github.com/Zruxr2/Zruxr-Launcher#readme",
-  "repository": { "type": "git", "url": "git+https://github.com/Zruxr2/Zruxr-Launcher.git" },
-  "bugs": { "url": "https://github.com/Zruxr2/Zruxr-Launcher/issues" },
-  "keywords": ["game-launcher", "launcher", "electron", "windows", "library"],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Zruxr2/Zruxr-Launcher.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Zruxr2/Zruxr-Launcher/issues"
+  },
+  "keywords": [
+    "game-launcher",
+    "launcher",
+    "electron",
+    "windows",
+    "library"
+  ],
   "main": "main.js",
   "scripts": {
     "start": "electron .",
@@ -35,6 +46,13 @@
       "preload.js",
       "cloud.js",
       "updater.js",
+      "secret.js",
+      "backup.js",
+      "parallel.js",
+      "tools.js",
+      "tools.json",
+      "tools-config.json",
+      "secret-link.json",
       "scanner.js",
       "discover.js",
       "sources.js",

@@ -104,7 +104,8 @@ function init(send, hooks = {}) {
     }
   }
 
-  setTimeout(check, 60 * 1000); // let the app finish opening (library, covers, friends) before downloading anything
+  // The window asks for a check while it opens (the loading screen). If it never does, check shortly after start.
+  setTimeout(() => { if (state.status === 'idle') check(); }, 15 * 1000).unref();
   setInterval(() => {
     if (state.status !== 'downloading' && state.status !== 'ready') check();
   }, CHECK_EVERY).unref();

@@ -77,7 +77,7 @@ function canUse(link) {
 // on these hosts is removed from the list. Most of them make people solve a captcha. FileKeeper
 // is the one captcha-style host that is kept; Gofile is kept too.
 const BLOCKED_HOSTS = new Set([
-  "vikingfile",
+  "vikingfile", "buzzheavier", "flashbang", "trashbytes",
   "datanodes", "akirabox", "fikper", "1fichier", "rapidgator", "nitroflare", "turbobit", "katfile",
   "mexashare", "hitfile", "ddownload", "uptobox", "uploaded", "k2s", "keep2share", "filefactory",
 ]);
@@ -89,16 +89,16 @@ function isBlockedHost(link) {
 // Names shown to the person, and hosts that are known to be having trouble right now (shown in
 // brackets next to the name when choosing where to download from). Edit HOST_ISSUES to change it.
 const HOST_NAMES = { pixeldrain: "Pixeldrain", gofile: "Gofile", buzzheavier: "BuzzHeavier", mediafire: "MediaFire", fuckingfast: "FuckingFast", filekeeper: "FileKeeper" };
-const HOST_ISSUES = {};
+const HOST_ISSUES = { gofile: "doesn't work well" };
 
 // What to tell the person once a host's page is open. Every host needs a press on its own Download
 // button; FileKeeper has a second Download button under the main one, and that is the one to use.
 const POPUP_TIP = "If a popup is blocked, press Download again and wait.";
 const HOST_HINTS = {
-  filekeeper: "Click the Download button UNDER the main Download button ONCE and WAIT. WAIT. WAIT.",
+  filekeeper: 'Click the "click here" link ONCE, then wait. The download starts by itself.',
 };
 const HOST_POPUP_TEXT = {
-  filekeeper: "Popup blocked. That's fine: click the Download button UNDER the main Download button ONCE and WAIT. WAIT. WAIT.",
+  filekeeper: 'Popup blocked. That\'s fine: click the "click here" link ONCE, then wait. The download starts by itself.',
 };
 const DEFAULT_HINT = "Press Download on the page and wait. " + POPUP_TIP;
 const POPUP_BLOCKED_TEXT = "A popup was blocked. Press Download again and wait.";

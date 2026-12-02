@@ -50,7 +50,7 @@ test('compact keeps picture links from Steam only', () => {
   const d = { type: 'game', name: 'X', short_description: 'Hi', header_image: 'https://shared.cloudflare.steamstatic.com/h.jpg',
     screenshots: [1, 2, 3, 4].map((n) => ({ path_thumbnail: `https://shared.cloudflare.steamstatic.com/s${n}.jpg` })).concat([{ path_thumbnail: 'https://evil.com/x.jpg' }]) };
   const c = compact(d, 1);
-  assert.equal(c.shotUrls.length, 3);
+  assert.equal(c.shotUrls.length, 4);
   assert.ok(c.headerUrl.endsWith('h.jpg'));
 });
 
@@ -84,4 +84,17 @@ test('a good lookup returns the info and caches it', async () => {
   const before = calls;
   await api.get('Cool Game');
   assert.equal(calls, before); // second time comes from the cache
+});
+
+test('trailers and requirements come through, from Steam only', () => {
+  const { compact, reqLines } = require('../game-info');
+  const d = { type: 'game', name: 'X', short_description: 'Hi', recommendations: { total: 1234 },
+    pc_requirements: { minimum: '<strong>Minimum:</strong><br><ul><li><strong>OS:</strong> Windows 10</li><li><strong>RAM:</strong> 8 GB</li></ul>' },
+    movies: [{ name: 'Trailer', thumbnail: 'https://shared.cloudflare.steamstatic.com/t.jpg', mp4: { max: 'http://video.akamai.steamstatic.com/a.mp4' } }, { name: 'Bad', mp4: { max: 'https://evil.com/a.mp4' } }] };
+  const c = compact(d, 1);
+  assert.equal(c.reviews, 1234);
+  assert.equal(c.movies.length, 1);
+  assert.equal(c.movies[0].src, 'https://video.akamai.steamstatic.com/a.mp4');
+  assert.deepEqual(c.req.min, ['OS: Windows 10', 'RAM: 8 GB']);
+  assert.deepEqual(reqLines([]).min, []);
 });

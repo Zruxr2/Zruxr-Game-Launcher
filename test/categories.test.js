@@ -37,3 +37,11 @@ test('size parsing and section list', () => {
   assert.strictEqual(sizeToMB(''), null);
   assert.ok(SECTIONS.every((s) => s.id && s.label));
 });
+
+test('adult games go in the 18+ section, normal games do not', () => {
+  assert.ok(c('Hentai Academy v1.2', '2 GB').includes('adult'));
+  assert.ok(c('Some Game [18+] Uncensored', '3 GB').includes('adult'));
+  assert.ok(!c('Resident Evil 4', '25 GB').includes('adult'));
+  assert.ok(!c('Sussex Cricket Manager', '1 GB').includes('adult'));
+  assert.ok(SECTIONS.some((s) => s.id === 'adult'));
+});

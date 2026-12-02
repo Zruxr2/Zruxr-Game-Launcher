@@ -17,6 +17,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { Worker } = require('worker_threads');
 const { parseSource, isHttpUrl, titleFromUrl, sizeText, searchTitle } = require('./sources-parse');
+const { downloadParallel, doneBytes, CHUNK: PAR_CHUNK } = require('./parallel');
 const { onlyDownloadable, resolveLink, canDownload, canOpenInBrowser, canUse, isPublicWebUrl, describeHosts, hostHint, popupText } = require('./resolvers');
 const { findGameExe, settleExtracted } = require('./postprocess');
 const { recordSpeed, writeFileAtomic } = require('./install-utils');
@@ -26,7 +27,7 @@ const { spotlightScript } = require('./host-auto');
 const MAX_SOURCE_BYTES = 8 * 1024 * 1024; // a source list is text; never read more than this
 const MAX_ITEMS_PER_SOURCE = 20000; // games kept per source, counted AFTER links we can't use are dropped
 const MAX_SCANNED_ITEMS = 60000; // how many entries of a list are looked at
-const RULES_VERSION = 2; // bump when the allowed hosts change: sources are then re-read once
+const RULES_VERSION = 3; // bump when the allowed hosts change: sources are then re-read once
 const MAX_CRAWL_PAGES = 40;
 const MAX_CRAWL_DEPTH = 3;
 const MAX_ACTIVE = 3;
@@ -41,7 +42,7 @@ const UA = 'Zruxr-Launcher';
 
 const id12 = (s) => crypto.createHash('sha1').update(s).digest('hex').slice(0, 12);
 
-function init({ send, dataDir, getDownloadDir, getSimpleHost, setDownloadDir, allowPath, addGame, getGame, getWindow, findCover, searchSteam, coverUrlsFor, downloadFirstImage, coversDir, computeTint }) {
+function init({ send, dataDir, getDownloadDir, getSimpleHost, getSecretLink, getTool, setDownloadDir, allowPath, addGame, getGame, getWindow, findCover, searchSteam, coverUrlsFor, downloadFirstImage, coversDir, computeTint }) {
   const sourcesFile = () => path.join(dataDir(), 'sources.json');
   const cacheDir = () => path.join(dataDir(), 'sources-cache');
   const downloadsFile = () => path.join(dataDir(), 'downloads.json');
@@ -166,7 +167,13 @@ function init({ send, dataDir, getDownloadDir, getSimpleHost, setDownloadDir, al
       source.error = null;
       source.rulesV = RULES_VERSION;
       source.updatedAt = new Date().toISOString();
-      saveItems(source.id, res.items.map((it) => ({ ...it, id: id12(source.id + it.url) })));
+      // Remember when each game first showed up, for sources that give no dates ("Recently added").
+      // The very first read marks everything as old (0), so only games added later count as new.
+      const before = new Map();
+      try { for (const it of loadItems(source.id) || []) before.set(it.url, it.seen || 0); } catch {}
+      const first = before.size === 0;
+      const nowMs = Date.now();
+      saveItems(source.id, res.items.map((it) => ({ ...it, id: id12(source.id + it.url), seen: before.has(it.url) ? before.get(it.url) : first ? 0 : nowMs })));
     } catch (e) {
       source.error = e.message || 'Could not read this source.';
     }
@@ -356,7 +363,7 @@ function init({ send, dataDir, getDownloadDir, getSimpleHost, setDownloadDir, al
   }
 
   function publicEntry(d) {
-    const { partPath, ...rest } = d;
+    const { partPath, par, ...rest } = d;
     return rest;
   }
 
@@ -394,7 +401,7 @@ function init({ send, dataDir, getDownloadDir, getSimpleHost, setDownloadDir, al
       if (d.partPath) { try { size = fs.statSync(d.partPath).size; } catch {} }
       // Only an error if data we already had has vanished. A download that never got going just restarts.
       if (!size && d.received > 0) { d.status = 'error'; d.error = 'Partial file is gone. Remove it and download again.'; }
-      d.received = size;
+      d.received = d.par ? (size ? doneBytes(d.par) : 0) : size; // a download done in pieces counts only the finished pieces
     }
     d.speed = 0;
     downloads.set(d.id, d);
@@ -435,10 +442,29 @@ function init({ send, dataDir, getDownloadDir, getSimpleHost, setDownloadDir, al
   }
 
   function pump() {
-    for (const d of downloads.values()) {
+    // "Download next" puts a queued download at the front of the line.
+    const waiting = [...downloads.values()].filter((d) => d.status === 'queued').sort((a, b) => (b.priority || 0) - (a.priority || 0));
+    for (const d of waiting) {
       if (activeCount() >= MAX_ACTIVE) break;
-      if (d.status === 'queued' && !controllers.has(d.id)) run(d); // an old aborted run may still be winding down
+      if (!controllers.has(d.id)) run(d); // an old aborted run may still be winding down
     }
+  }
+
+  // Speed limit for all downloads together (bytes per second, 0 = no limit), shared between the active ones.
+  let limitBps = 0;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  let connections = 4;
+  function makeThrottle() {
+    let t0 = Date.now(), bytes = 0;
+    return async function throttle(n, signal) {
+      if (!limitBps) { t0 = Date.now(); bytes = 0; return; }
+      bytes += n;
+      const cap = limitBps / Math.max(1, activeCount());
+      const wait = (bytes / cap) * 1000 - (Date.now() - t0);
+      if (wait > 5) await sleep(Math.min(wait, 1000));
+      if (Date.now() - t0 > 2000) { t0 = Date.now(); bytes = 0; }
+      if (signal && signal.aborted) return;
+    };
   }
 
   async function sha256File(file) {
@@ -495,6 +521,7 @@ function init({ send, dataDir, getDownloadDir, getSimpleHost, setDownloadDir, al
 
       let start = 0;
       try { start = fs.statSync(d.partPath).size; } catch {}
+      if (d.par) start = 0; // a download done in pieces is resumed piece by piece, not from the end of the file
       const headers = { 'User-Agent': UA };
       if (start > 0) headers.Range = `bytes=${start}-`;
 
@@ -550,18 +577,10 @@ function init({ send, dataDir, getDownloadDir, getSimpleHost, setDownloadDir, al
         d.fileName = safeFileName(fileNameFromDisposition(disposition) || titleFromUrl(res.url || d.url));
       }
 
-      out = fs.createWriteStream(d.partPath, { flags: resumed ? 'a' : 'w' });
-      const writeErr = new Promise((_, rej) => out.on('error', rej));
-      writeErr.catch(() => {});
-
-      const reader = res.body.getReader();
+      const throttle = makeThrottle();
       let lastTick = Date.now();
       let lastBytes = d.received;
-      for (;;) {
-        const { done, value } = await Promise.race([readWithIdle(reader), writeErr]);
-        if (done) break;
-        if (!out.write(value)) await Promise.race([new Promise((r) => out.once('drain', r)), writeErr]);
-        d.received += value.length;
+      const tick = () => {
         const now = Date.now();
         if (now - lastTick >= 500) {
           d.speed = Math.round(((d.received - lastBytes) * 1000) / (now - lastTick));
@@ -571,9 +590,54 @@ function init({ send, dataDir, getDownloadDir, getSimpleHost, setDownloadDir, al
           lastBytes = d.received;
           push();
         }
+      };
+
+      // Big files from a server that allows it: pull several pieces at once.
+      let inPieces = false;
+      if (!resumed && res.status === 200 && length >= 64 * 1024 * 1024 && connections > 1 && !d.noParallel
+          && /bytes/i.test(res.headers.get('accept-ranges') || '')) {
+        res.body?.cancel().catch(() => {});
+        if (!d.par || d.par.total !== length || d.par.chunk !== PAR_CHUNK) { d.par = { total: length, chunk: PAR_CHUNK, done: [] }; try { fs.rmSync(d.partPath, { force: true }); } catch {} }
+        d.received = doneBytes(d.par);
+        lastBytes = d.received;
+        try {
+          await downloadParallel({
+            url: res.url || resolveLink(d.url), partPath: d.partPath, total: length, chunk: PAR_CHUNK, conns: connections,
+            done: new Set(d.par.done), headers: { 'User-Agent': UA }, signal: ctrl.signal, throttle,
+            onBytes: (n) => { d.received += n; tick(); },
+            onChunk: (i) => { d.par.done.push(i); },
+          });
+          inPieces = true;
+        } catch (e) {
+          if (ctrl.signal.aborted) throw e;
+          if (e.code !== 'NO_RANGE') throw e;
+          // The server said it could, but can't: do it the ordinary way from now on.
+          d.noParallel = true; d.par = null;
+          try { fs.rmSync(d.partPath, { force: true }); } catch {}
+          start = 0; d.received = 0; lastBytes = 0;
+          res = await fetch(resolveLink(d.url), { signal: ctrl.signal, redirect: 'follow', headers: { 'User-Agent': UA } });
+          if (!res.ok) throw new Error(await describeFailure(res));
+        }
       }
-      await new Promise((r) => out.end(r));
-      out = null;
+
+      if (!inPieces) {
+        out = fs.createWriteStream(d.partPath, { flags: resumed ? 'a' : 'w' });
+        const writeErr = new Promise((_, rej) => out.on('error', rej));
+        writeErr.catch(() => {});
+
+        const reader = res.body.getReader();
+        for (;;) {
+          const { done, value } = await Promise.race([readWithIdle(reader), writeErr]);
+          if (done) break;
+          if (!out.write(value)) await Promise.race([new Promise((r) => out.once('drain', r)), writeErr]);
+          d.received += value.length;
+          await throttle(value.length, ctrl.signal);
+          tick();
+        }
+        await new Promise((r) => out.end(r));
+        out = null;
+      }
+      d.par = null;
 
       if (d.total && d.received < d.total) throw new Error('The connection closed before the file finished.');
 
@@ -642,6 +706,10 @@ function init({ send, dataDir, getDownloadDir, getSimpleHost, setDownloadDir, al
       d.note = 'Downloaded from a web page, so it was not added automatically. Check it, then use Add to library.';
     } else if (LAUNCHABLE.has(ext)) {
       autoAdd(d, d.filePath).then(() => { persist(); push(true); });
+    } else if (ext === '.torrent') {
+      // Zruxr has no torrent client. It keeps the small .torrent file and points the person to a torrent app.
+      d.torrent = true;
+      d.note = 'This is a torrent file, not the game itself. Open it with a torrent app such as qBittorrent to download the game.';
     } else if (OTHER_ARCHIVES.has(ext)) {
       d.note = `Zruxr can't unpack ${ext} files yet. Extract it yourself, then use Scan PC.`;
     }
@@ -1176,6 +1244,29 @@ function init({ send, dataDir, getDownloadDir, getSimpleHost, setDownloadDir, al
     return enqueue({ url: String(req.url || '').trim(), title: req.title, sourceName: 'Direct link', alts: req.alts, dir }); // alts are re-checked in enqueue
   });
 
+  // The Secret section's download. The link comes from the main process and only exists after the code was typed.
+  ipcMain.handle('secret:start', (_e, req = {}) => {
+    const l = getSecretLink && getSecretLink();
+    if (!l) throw new Error('The Secret download is locked, or no link was added yet.');
+    // Where to save: the PC's own Downloads folder, or a folder just chosen in the folder picker. Nothing else.
+    let dir = '';
+    if (req && req.useDownloads) dir = app.getPath('downloads');
+    else if (req && typeof req.dir === 'string' && chosenDirs.has(req.dir)) dir = req.dir;
+    else throw new Error('Choose where to save the file first.');
+    return enqueue({ url: l.url, title: l.title, sourceName: 'Secret', alts: [], dir });
+  });
+
+  // The Tools section: the link comes from your hosted tools file, the window only sends an id.
+  ipcMain.handle('tools:start', async (_e, id, req = {}) => {
+    const t = typeof id === 'string' && getTool ? await getTool(id) : null;
+    if (!t) throw new Error('That tool is not in the list.');
+    let dir = '';
+    if (req && req.useDownloads) dir = app.getPath('downloads');
+    else if (req && typeof req.dir === 'string' && chosenDirs.has(req.dir)) dir = req.dir;
+    else throw new Error('Choose where to save the file first.');
+    return enqueue({ url: t.url, title: t.name, sourceName: 'Tools', alts: [], dir });
+  });
+
   // Install again a game that was uninstalled: fresh links from the source if it still lists the game,
   // otherwise the links saved when it was first downloaded.
   ipcMain.handle('game:install', (_e, gameId) => {
@@ -1249,6 +1340,15 @@ function init({ send, dataDir, getDownloadDir, getSimpleHost, setDownloadDir, al
     return true;
   });
 
+  ipcMain.handle('downloads:next', (_e, did) => {
+    const d = downloads.get(did);
+    if (!d || d.status !== 'queued') return false;
+    d.priority = Date.now();
+    pump();
+    push(true);
+    return true;
+  });
+
   ipcMain.handle('downloads:resume', (_e, did) => {
     const d = downloads.get(did);
     if (!d || (d.status !== 'paused' && d.status !== 'error')) return false;
@@ -1316,6 +1416,14 @@ function init({ send, dataDir, getDownloadDir, getSimpleHost, setDownloadDir, al
     return true;
   });
 
+  // .torrent files: open with whatever torrent app the PC has, or send the person to get qBittorrent.
+  ipcMain.handle('downloads:openTorrent', async (_e, did) => {
+    const d = downloads.get(did);
+    if (!d || d.status !== 'done' || !d.torrent || !d.filePath || !fs.existsSync(d.filePath)) return 'That file is no longer there.';
+    return shell.openPath(d.filePath); // '' when it opened, otherwise a reason
+  });
+  ipcMain.handle('downloads:getTorrentApp', () => { shell.openExternal('https://www.qbittorrent.org/download.php'); return true; });
+
   ipcMain.handle('downloads:show', (_e, did) => {
     const d = downloads.get(did);
     if (d && d.status === 'done' && d.filePath && fs.existsSync(d.filePath)) {
@@ -1342,12 +1450,23 @@ function init({ send, dataDir, getDownloadDir, getSimpleHost, setDownloadDir, al
   ipcMain.handle('downloads:pickDirFor', async () => {
     const res = await dialog.showOpenDialog({
       title: 'Choose where to save this download',
-      defaultPath: getDownloadDir(),
+      defaultPath: app.getPath('downloads'),
       properties: ['openDirectory', 'createDirectory'],
     });
     if (res.canceled || !res.filePaths[0]) return null;
     chosenDirs.add(res.filePaths[0]);
     return res.filePaths[0];
+  });
+
+  // Free space on the drive a download would go to (the default folder, or one picked in the dialog).
+  ipcMain.handle('downloads:space', async (_e, dir) => {
+    let target = typeof dir === 'string' && dir ? dir : getDownloadDir();
+    if (!path.isAbsolute(target) || (dir && target !== getDownloadDir() && !chosenDirs.has(target))) target = getDownloadDir();
+    for (let i = 0; i < 12 && target && !fs.existsSync(target); i++) target = path.dirname(target); // folder may not exist yet
+    try {
+      const st = await fs.promises.statfs(target);
+      return { free: Number(st.bavail) * Number(st.bsize), dir: target };
+    } catch { return { free: null, dir: target }; }
   });
 
   ipcMain.handle('downloads:pickDir', async () => {
@@ -1367,6 +1486,8 @@ function init({ send, dataDir, getDownloadDir, getSimpleHost, setDownloadDir, al
   });
 
   return {
+    setConnections(n) { connections = Math.max(1, Math.min(8, Math.round(Number(n) || 4))); },
+    setLimit(mbPerSecond) { limitBps = Math.max(0, Math.round(Number(mbPerSecond) || 0)) * 1024 * 1024; },
     // The person deleted this file/folder on purpose (Uninstall): don't report it as removed by antivirus.
     forgetPath(target) {
       const t = path.resolve(target).toLowerCase();

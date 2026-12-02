@@ -72,8 +72,8 @@ test('describeHosts: names, direct/browser, how-to hints, numbering of repeats',
   assert.equal(hosts[0].hint, '');
   assert.match(hosts[1].hint, /Press Download on the page and wait/);
   assert.match(hosts[1].hint, /popup is blocked, press Download again/);
-  assert.match(hosts[3].hint, /UNDER the main Download button ONCE and WAIT/);
-  assert.match(r.popupText('https://filekeeper.net/x'), /ONCE and WAIT/);
+  assert.match(hosts[3].hint, /"click here" link ONCE, then wait/);
+  assert.match(r.popupText("https://filekeeper.net/x"), /"click here" link ONCE/);
   assert.match(r.popupText('https://gofile.io/d/1'), /press Download again/i);
 });
 

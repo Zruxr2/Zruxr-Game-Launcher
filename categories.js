@@ -14,6 +14,7 @@ const SECTIONS = [
   { id: 'racing', label: 'Racing & sports', blurb: 'Cars, football and more' },
   { id: 'survival', label: 'Survival & building', blurb: 'Craft, build, survive' },
   { id: 'indie', label: 'Small & indie', blurb: 'Under 3 GB' },
+  { id: 'adult', label: '18+', blurb: 'Adult games' },
 ];
 
 // Words in a title or tag that mark a category.
@@ -26,6 +27,9 @@ const WORDS = {
   openworld: /\b(open[- ]world|grand theft auto|gta|red dead|witcher|skyrim|elden ring|fallout|assassin'?s creed|cyberpunk|horizon|far cry|watch dogs|just cause|saints row|spider-?man|ghost of tsushima|hogwarts legacy|starfield|days gone|mafia|the crew|forza horizon|death stranding|no man'?s sky|fuel|breath of the wild)\b/i,
   survival: /\b(survival|craft|minecraft|terraria|valheim|rust|ark|subnautica|raft|green hell|the forest|don'?t starve|7 days to die|project zomboid|satisfactory|factorio|rimworld|stardew|palworld|enshrouded|v rising|grounded|no man'?s sky|sons of the forest|astroneer)\b/i,
 };
+
+// Adult (sexual content) games. Only used to sort them into their own section and blur the cover.
+WORDS.adult = /\b(hentai|nsfw|18\+|adults? only|uncensored|erotic|ecchi|lewd|porn|xxx|sex|nudity|nude|harem|waifu|futanari|sexy)\b/i;
 
 // Well-known co-op games that don't say so in their name.
 const KNOWN_COOP = /\b(it takes two|a way out|left 4 dead|deep rock galactic|helldivers|lethal company|phasmophobia|don'?t starve together|terraria|stardew|valheim|risk of rain|overcooked|portal 2|borderlands|remnant|back 4 blood|vermintide|payday|world war z|monster hunter|diablo|path of exile|grounded|raft|sea of thieves|gang beasts|human fall flat|unravel|cuphead|castle crashers|escape simulator|content warning|peak|repo|schedule i|baldur'?s gate 3|divinity|sons of the forest|the forest|green hell|ark|rust|7 days to die|project zomboid|satisfactory|palworld|enshrouded|v rising|astroneer|the isle|vrising|warframe|destiny|payday|killing floor|ready or not|gtfo|barotrauma|space engineers|keep talking|moving out|spelunky|army of two|resident evil 5|resident evil 6|gears|halo|call of duty|battlefield|fortnite|minecraft)\b/i;
@@ -55,8 +59,9 @@ function categorize(item, now = Date.now()) {
   const t = Date.parse(item && item.date);
   if (!Number.isNaN(t) && now - t >= 0 && now - t < 45 * 86400000) out.push('new');
   for (const k of ['openworld', 'shooter', 'rpg', 'horror', 'racing', 'survival']) if (has(k)) out.push(k);
+  if (has('adult')) out.push('adult');
   if (mb !== null && mb < 3 * 1024 && !out.includes('big')) out.push('indie');
-  return NOISE.test(title) && !/\b(game of the year|goty)\b/i.test(title) ? out.filter((x) => x === 'new' || x === 'indie') : out;
+  return NOISE.test(title) && !/\b(game of the year|goty)\b/i.test(title) ? out.filter((x) => x === 'new' || x === 'indie' || x === 'adult') : out;
 }
 
 module.exports = { SECTIONS, categorize, sizeToMB };

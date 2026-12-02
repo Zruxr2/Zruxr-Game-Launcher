@@ -73,8 +73,30 @@ function compact(d, appId) {
     metacritic: d.metacritic && Number.isFinite(d.metacritic.score) ? d.metacritic.score : null,
     // remote picture links (Steam's own CDN only); the app turns these into local files before showing them
     headerUrl: steamImage(d.header_image),
-    shotUrls: (d.screenshots || []).map((s) => steamImage(s.path_thumbnail)).filter(Boolean).slice(0, 3),
+    adult: !!(d.content_descriptors && Array.isArray(d.content_descriptors.ids) && d.content_descriptors.ids.some((x) => x === 3 || x === 4)),
+    reviews: d.recommendations && Number.isFinite(d.recommendations.total) ? d.recommendations.total : null,
+    req: reqLines(d.pc_requirements),
+    // trailers: Steam's own video links (played straight from Steam's servers) plus a small preview picture
+    movies: (d.movies || []).slice(0, 2).map((m) => {
+      const v = (m.mp4 && (m.mp4.max || m['480'] || m.mp4['480'])) || (m.webm && (m.webm.max || m.webm['480']));
+      const src = steamVideo(v);
+      return src ? { name: plain(m.name, 60), src, thumbUrl: steamImage(m.thumbnail) } : null;
+    }).filter(Boolean),
+    shotUrls: (d.screenshots || []).map((s) => steamImage(s.path_full) || steamImage(s.path_thumbnail)).filter(Boolean).slice(0, 4),
   };
+}
+
+// "Minimum: ... <br> OS: Windows 10" -> a few short lines.
+function reqLines(pc) {
+  const one = (html) => String(html || '')
+    .replace(/<(br|\/li|\/p)[^>]*>/gi, '\n').replace(/<li[^>]*>/gi, '\n')
+    .split('\n').map((l) => plain(l, 110)).filter((l) => l && !/^(minimum|recommended)\s*:?$/i.test(l)).slice(0, 8);
+  const p = pc && typeof pc === 'object' && !Array.isArray(pc) ? pc : {};
+  return { min: one(p.minimum), rec: one(p.recommended) };
+}
+
+function steamVideo(u) {
+  return steamImage(String(u || '').replace(/^http:/, 'https:'));
 }
 
 // Only ever fetch pictures from Steam's image servers over https.
@@ -122,12 +144,15 @@ function create({ net, cacheFile, imgDir, fetchImage }) {
       fs.writeFileSync(path.join(imgDir, name), img.buf);
       return name;
     };
-    const [header, ...shots] = await Promise.all([one(info.headerUrl, 'h'), ...info.shotUrls.map((u, i) => one(u, 's' + i))]);
-    const { headerUrl, shotUrls, ...rest } = info;
-    return { ...rest, header, shots: shots.filter(Boolean) };
+    const movies = info.movies || [];
+    const [header, ...pics] = await Promise.all([one(info.headerUrl, 'h'), ...info.shotUrls.map((u, i) => one(u, 's' + i)), ...movies.map((m, i) => one(m.thumbUrl, 'm' + i))]);
+    const shots = pics.slice(0, info.shotUrls.length).filter(Boolean);
+    const thumbs = pics.slice(info.shotUrls.length);
+    const { headerUrl, shotUrls, movies: _m, ...rest } = info;
+    return { ...rest, header, shots, movies: movies.map((m, i) => ({ name: m.name, src: m.src, thumb: thumbs[i] || null })) };
   }
 
-  const imagesOk = (info) => !imgDir || ![info.header, ...(info.shots || [])].filter(Boolean).some((f) => !fs.existsSync(path.join(imgDir, f)));
+  const imagesOk = (info) => !imgDir || ![info.header, ...(info.shots || []), ...(info.movies || []).map((m) => m.thumb)].filter(Boolean).some((f) => !fs.existsSync(path.join(imgDir, f)));
 
   async function lookup(title) {
     const tried = [];
@@ -168,4 +193,4 @@ function create({ net, cacheFile, imgDir, fetchImage }) {
   return { get };
 }
 
-module.exports = { create, searchTerms, pickApp, compact, plain, normalize, steamImage };
+module.exports = { reqLines, steamVideo, create, searchTerms, pickApp, compact, plain, normalize, steamImage };

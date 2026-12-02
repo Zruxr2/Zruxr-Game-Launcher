@@ -6,11 +6,71 @@ For versions before 1.2.4, see the [Releases](../../releases) page.
 
 ## [Unreleased]
 
-## [1.2.7] - 2026-11-24
+## [3.0.0] - 2026-12-01
+
+A big update: new look, rebuilt Downloads with game pages and trailers, faster downloads and many library features.
+
+### Added
+
+- **Downloads shelves.** The Downloads page opens with "Recently added", then a row per category; "See all" opens a category and "Back to browse" returns. Search, sections, source or sort switch to the normal grid.
+- **Wide banner cards** using the game's Steam banner; hover shows the Download button, options count, Steam reviews and Metacritic.
+- **Game page** with banner, download and wishlist buttons, description, release and publisher, trailers and screenshots, system requirements and similar games.
+- **Picked for you** row and **Surprise me** button, based on the categories you play most.
+- **Wishlist** (star on cards, row and chip on Downloads, button on the game page).
+- **Badges:** "In library" and "Update" on download cards; "Update available" on library cards when a source lists a newer version.
+- **Disk space check** in the download window (warns when the game won't fit).
+- **Download history** (History link on Downloads): status, size, host and date, with Retry, Resume, Show and Remove.
+- **18+ section** with blurred covers and a Settings switch.
+- **Faster downloads:** files of 64 MB and up are downloaded in pieces over several connections when the host allows it; paused downloads continue without redoing finished pieces. Settings > Download connections (1 turns it off).
+- **Download next** for queued items and a **speed limit** in Settings.
+- **Library:** a "Just downloaded" row; filters (Installed, Never played, Not installed, Updates, File missing); Sort > Biggest first.
+- **File missing · Find it:** looks in the game's folder for the right program when a game's file has vanished (Play does the same).
+- **Tools tab** (hosted list, "New" badge, welcome pop-up) and **Add source** for people's own tools lists. Pastebin, GitHub and gist links are converted to the raw text address.
+- **Secret tab: GitHub list.** After the code is entered, the tab shows cards for GitHub projects (name, description, language, optional stars). Each button opens the repository in your browser. The list lives in your own `secret-link.json` (see [docs/SECRET.md](docs/SECRET.md)), so no repository names are in the app or on GitHub. The old single download card still works if `secret-link.json` has a `url`.
+- **Tools tab warning:** a note at the top says most files are torrent files, to only download what you trust, and to scan everything first.
+- **Ctrl+K command bar**, **right-click menu**, **Collections**, **Game details** (sessions, 14-day chart).
+- **Backup and restore** (Settings).
+- **Loading screen** with game cards that follow the mouse (Settings switch), a tip, and a "Welcome back" line.
+- **Update check on launch**, a **What's new** pop-up, soft **sounds** (Settings switch).
+- **Help button** on the empty library and the "Want to download games?" box.
+- **Slim scrollbars** and a smoother feel for the new pages.
+
+### Changed
+
+- **New look.** Library with floating covers that follow your mouse, a big greeting with a Play button, a numbers row and "Jump back in". Pill buttons and tabs, glass captions, rounder panels. All six themes kept.
+- **Stats page** redesigned (daily average, busiest day, taller chart).
+- **Download categories** are rounded chips with icons and counts.
+- **FileKeeper** hint now says: click the "click here" link once, then wait.
+- **Gofile** links stay but show "(doesn't work well)" and are no longer picked first.
+
+### Removed
+
+- **BuzzHeavier** links (they stopped working). Games that only had BuzzHeavier links leave the list after sources are re-read.
+
+### Fixed
+
+- A crash ("Cannot read properties of null") when starting some downloads.
+
+## [1.2.8] - 2026-11-28
+
+### Added
+
+- **Secret section.** A hidden, code-protected tab with a single Download button. The link lives in a private `secret-link.json` (see `secret-link.example.json`) that is not uploaded to GitHub. Pressing Download asks where to save (your Downloads folder is suggested), then shows the download in the Downloads tab.
+- **Torrent files.** If a download turns out to be a `.torrent` file, a window explains the next steps (install a torrent app such as qBittorrent, then open the file) with **Open in torrent app** and **Get qBittorrent** buttons. Zruxr has no torrent client of its own.
+- **The Downloads tab shows whenever you have a download**, even when no source has been added.
 
 ### Changed
 
 - **Gentler auto-update.** The update now waits a minute after Zruxr opens, never downloads while a game is running, no longer makes the window redraw hundreds of times a second during the download, and closes the tray icon before installing so nothing holds the installer up.
+
+### Removed
+
+- The "GTA VI coming soon" banner on the Library page.
+
+## [1.2.7] - 2026-11-24
+
+### Changed
+
 - **Downloads page redesign.** A flatter, plainer look: bare covers, text tabs for sections, a thin Download button, and a one-line beta note.
 
 ### Added
@@ -116,7 +176,9 @@ Downloads now finish the job: they land in the launcher's own folder, archives a
 - Only `.rar` and `.zip` are unpacked. `.7z`, `.iso` and multi-part RARs are downloaded but left for you to extract.
 - A page download can't resume after a restart; Retry reopens the page.
 
-[Unreleased]: ../../compare/v1.2.7...HEAD
+[Unreleased]: ../../compare/v3.0.0...HEAD
+[3.0.0]: ../../compare/v1.2.8...v3.0.0
+[1.2.8]: ../../compare/v1.2.7...v1.2.8
 [1.2.7]: ../../compare/v1.2.6...v1.2.7
 [1.2.6]: ../../compare/v1.2.5...v1.2.6
 [1.2.5]: ../../compare/v1.2.4...v1.2.5

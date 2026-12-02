@@ -8,6 +8,9 @@ const cloud = require('./cloud');
 const scanner = require('./scanner');
 const { rankExes } = require('./exe-pick');
 const updater = require('./updater');
+const secretMod = require('./secret');
+const toolsMod = require('./tools');
+const backupMod = require('./backup');
 const { createDiscover } = require('./discover');
 const sources = require('./sources');
 const { diagnose } = require('./diagnose');
@@ -64,7 +67,7 @@ function applyThemeBar(name) {
 }
 
 const settingsFile = () => path.join(dataDir(), 'settings.json');
-const DEFAULT_SETTINGS = { cardSize: 'medium', startupAnimation: true, startWithWindows: false, sort: 'name', showDiscover: true, showDownloads: true, promoDismissed: false, downloadDir: '', theme: 'dark', closeToTray: true, notifyFriends: true, simpleHost: true };
+const DEFAULT_SETTINGS = { cardSize: 'medium', startupAnimation: true, splashTrail: true, startWithWindows: false, sort: 'name', showDiscover: true, showDownloads: true, promoDismissed: false, downloadDir: '', theme: 'dark', closeToTray: true, notifyFriends: true, simpleHost: true, toolsSeen: false, toolsAnnounced: false, collections: [], sounds: true, lastSeenVersion: '', dlLimit: 0, dlConnections: 4, blurAdult: true, wishlist: [] };
 
 function loadSettings() {
   try {
@@ -93,10 +96,24 @@ function dayKey(date = new Date()) {
   return `${date.getFullYear()}-${m}-${d}`;
 }
 
+const secret = secretMod.create({ file: path.join(__dirname, 'secret-link.json') });
 const running = new Map(); // id -> { child, startedAt }
 const findingCover = new Set(); // ids currently being looked up
 let sourcesApi = null;
 const uninstalling = new Set(); // ids whose files are being deleted right now
+
+// Is the game's program still on disk? Checked at most every 10 seconds per game (network drives can be slow).
+const exeSeen = new Map();
+function exeMissing(g) {
+  if (!g.path || g.uninstalled) return false;
+  const hit = exeSeen.get(g.path);
+  if (hit && Date.now() - hit.at < 10000) return hit.missing;
+  let missing = false;
+  try { missing = !fs.existsSync(g.path); } catch { missing = false; }
+  exeSeen.set(g.path, { at: Date.now(), missing });
+  if (exeSeen.size > 3000) exeSeen.clear();
+  return missing;
+}
 
 function withStatus(games) {
   return games.map((g) => ({
@@ -107,6 +124,7 @@ function withStatus(games) {
     findingCover: findingCover.has(g.id),
     uninstalling: uninstalling.has(g.id),
     canUninstall: !!g.path,
+    missing: exeMissing(g),
   }));
 }
 
@@ -121,6 +139,47 @@ function killTree(child) {
       child.kill();
     }
   } catch {}
+}
+
+// ---------- Game sizes (for "Biggest first" in the library) ----------
+// Adds up the files in each game's folder. Slow folders are cut off after a few seconds, and it runs in the
+// background a little after start-up, one game at a time.
+async function dirSize(dir, deadline) {
+  let total = 0;
+  const stack = [dir];
+  while (stack.length && Date.now() < deadline) {
+    const cur = stack.pop();
+    let entries;
+    try { entries = await fs.promises.readdir(cur, { withFileTypes: true }); } catch { continue; }
+    for (const e of entries) {
+      const full = path.join(cur, e.name);
+      if (e.isDirectory()) stack.push(full);
+      else if (e.isFile()) { try { total += (await fs.promises.stat(full)).size; } catch {} }
+      if (Date.now() >= deadline) break;
+    }
+  }
+  return total;
+}
+let sizeBusy = false;
+async function scanSizes() {
+  if (sizeBusy) return;
+  sizeBusy = true;
+  try {
+    const found = new Map();
+    for (const g of loadLibrary()) {
+      if (g.uninstalled || !g.path) continue;
+      if (g.sizeBytes && Date.now() - (g.sizeAt || 0) < 7 * 864e5) continue;
+      const dir = (g.install && g.install.dir) || path.dirname(g.path);
+      if (!fs.existsSync(dir) || path.parse(dir).root === dir) continue;
+      found.set(g.id, await dirSize(dir, Date.now() + 4000));
+    }
+    if (found.size) {
+      const games = loadLibrary();
+      for (const g of games) if (found.has(g.id)) { g.sizeBytes = found.get(g.id); g.sizeAt = Date.now(); }
+      saveLibrary(games);
+      pushLibrary();
+    }
+  } catch { /* sizes are a nice extra */ } finally { sizeBusy = false; }
 }
 
 let win;
@@ -143,7 +202,12 @@ function addPlayTime(id, { final }) {
   const game = games.find((g) => g.id === id);
   if (game) {
     game.playTimeSeconds = (game.playTimeSeconds || 0) + seconds;
-    if (final) game.lastPlayed = new Date().toISOString();
+    if (final) {
+      game.lastPlayed = new Date().toISOString();
+      if (elapsed >= 60) { // a list of recent sessions for the game's details page
+        game.sessions = (Array.isArray(game.sessions) ? game.sessions : []).concat({ at: new Date(entry.startedAt).toISOString(), seconds: elapsed }).slice(-30);
+      }
+    }
     if (seconds > 0) {
       // Per-day history for the Stats tab (kept on this PC, last ~4 months).
       game.daily = game.daily || {};
@@ -582,6 +646,33 @@ ipcMain.handle('game:suggestExes', async (_e, id) => {
   }
 });
 
+// The game's program is gone (moved, renamed, or removed by antivirus): look in its folder for the right one.
+ipcMain.handle('game:autoFix', async (_e, id) => {
+  const games = loadLibrary();
+  const game = games.find((g) => g.id === id);
+  if (!game || !game.path) return { ok: false, reason: 'This game has no file to look for.' };
+  if (fs.existsSync(game.path)) return { ok: true, path: game.path, same: true };
+  try {
+    let root = (game.install && game.install.dir) || path.dirname(game.path);
+    for (let i = 0; i < 4 && !fs.existsSync(root); i++) {
+      const parent = path.dirname(root);
+      if (parent === root) break;
+      root = parent;
+    }
+    if (!fs.existsSync(root) || path.parse(root).root === root) return { ok: false, reason: "The game's folder is gone too. Use Locate to pick it again." };
+    const exes = await scanner.listExecutables(root, 4);
+    const top = rankExes(path.basename(root) + ' ' + game.name, exes, normalize)[0];
+    if (!top) return { ok: false, reason: 'No program was found in the game\'s folder. Use Locate to pick it.' };
+    game.path = top.full;
+    saveLibrary(games);
+    exeSeen.clear();
+    pushLibrary();
+    return { ok: true, path: top.full, name: top.name };
+  } catch {
+    return { ok: false, reason: 'Could not search the folder. Use Locate to pick the file.' };
+  }
+});
+
 ipcMain.handle('dialog:pickCover', async () => {
   const res = await dialog.showOpenDialog(win, {
     title: 'Select cover art',
@@ -603,6 +694,7 @@ function cleanMeta(meta) {
   }
   const d = meta.dl;
   if (d && typeof d === 'object' && typeof d.url === 'string') {
+    out.downloadedAt = new Date().toISOString(); // for the "Just downloaded" row in the library
     out.dl = {
       title: String(d.title || '').slice(0, 200),
       url: d.url.slice(0, 4096),
@@ -646,6 +738,7 @@ async function addGameEntry(gamePath, name, meta) {
   });
   saveLibrary(games);
   queueCover(id); // runs in the background; the UI updates when it finishes
+  setTimeout(scanSizes, 8000);
   return id;
 }
 
@@ -895,8 +988,11 @@ ipcMain.handle('settings:set', (_e, patch) => {
   patch = patch || {};
   const next = loadSettings();
   if (['small', 'medium', 'large'].includes(patch.cardSize)) next.cardSize = patch.cardSize;
-  if (['name', 'recent', 'played', 'added'].includes(patch.sort)) next.sort = patch.sort;
+  if (['name', 'recent', 'played', 'added', 'size'].includes(patch.sort)) next.sort = patch.sort;
   if (typeof patch.startupAnimation === 'boolean') next.startupAnimation = patch.startupAnimation;
+  if (typeof patch.splashTrail === 'boolean') next.splashTrail = patch.splashTrail;
+  if (typeof patch.blurAdult === 'boolean') next.blurAdult = patch.blurAdult;
+  if (Array.isArray(patch.wishlist)) next.wishlist = [...new Set(patch.wishlist.filter((x) => typeof x === 'string').map((x) => x.trim().slice(0, 200)).filter(Boolean))].slice(0, 300);
   if (typeof patch.showDiscover === 'boolean') next.showDiscover = patch.showDiscover;
   if (typeof patch.showDownloads === 'boolean') next.showDownloads = patch.showDownloads;
   if (typeof patch.promoDismissed === 'boolean') next.promoDismissed = patch.promoDismissed;
@@ -904,6 +1000,13 @@ ipcMain.handle('settings:set', (_e, patch) => {
   if (typeof patch.welcomeSeen === 'boolean') next.welcomeSeen = patch.welcomeSeen;
   if (typeof patch.notifyFriends === 'boolean') next.notifyFriends = patch.notifyFriends;
   if (typeof patch.simpleHost === 'boolean') next.simpleHost = patch.simpleHost;
+  if (typeof patch.toolsSeen === 'boolean') next.toolsSeen = patch.toolsSeen;
+  if (typeof patch.toolsAnnounced === 'boolean') next.toolsAnnounced = patch.toolsAnnounced;
+  if (typeof patch.sounds === 'boolean') next.sounds = patch.sounds;
+  if (typeof patch.lastSeenVersion === 'string') next.lastSeenVersion = patch.lastSeenVersion.replace(/[^0-9a-z.\-]/gi, '').slice(0, 20);
+  if (Array.isArray(patch.collections)) next.collections = backupMod.cleanCollections(patch.collections);
+  if (Number.isFinite(patch.dlConnections)) { next.dlConnections = Math.max(1, Math.min(8, Math.round(patch.dlConnections))); if (sourcesApi && sourcesApi.setConnections) sourcesApi.setConnections(next.dlConnections); }
+  if (Number.isFinite(patch.dlLimit)) { next.dlLimit = Math.max(0, Math.min(500, Math.round(patch.dlLimit))); if (sourcesApi && sourcesApi.setLimit) sourcesApi.setLimit(next.dlLimit); }
   if (THEME_BARS[patch.theme]) { next.theme = patch.theme; applyThemeBar(patch.theme); }
   if (typeof patch.downloadDir === 'string' && path.isAbsolute(patch.downloadDir)) next.downloadDir = patch.downloadDir;
   if (typeof patch.startWithWindows === 'boolean') {
@@ -913,6 +1016,43 @@ ipcMain.handle('settings:set', (_e, patch) => {
   fs.mkdirSync(dataDir(), { recursive: true });
   writeFileAtomic(settingsFile(), JSON.stringify(next, null, 2));
   return next;
+});
+
+// ---------- Backup and restore ----------
+ipcMain.handle('backup:export', async () => {
+  const stamp = new Date().toISOString().slice(0, 10);
+  const res = await dialog.showSaveDialog(win, { title: 'Save a backup', defaultPath: path.join(app.getPath('documents'), `zruxr-backup-${stamp}.json`), filters: [{ name: 'Zruxr backup', extensions: ['json'] }] });
+  if (res.canceled || !res.filePath) return { ok: false, canceled: true };
+  try {
+    const data = backupMod.build({ games: loadLibrary(), settings: loadSettings(), version: app.getVersion() });
+    fs.writeFileSync(res.filePath, JSON.stringify(data, null, 2));
+    return { ok: true, games: data.games.length, file: res.filePath };
+  } catch (e) { return { ok: false, error: 'Could not save the file: ' + String((e && e.message) || e).split('\n')[0] }; }
+});
+
+ipcMain.handle('backup:import', async () => {
+  const res = await dialog.showOpenDialog(win, { title: 'Choose a Zruxr backup', properties: ['openFile'], filters: [{ name: 'Zruxr backup', extensions: ['json'] }] });
+  if (res.canceled || !res.filePaths[0]) return { ok: false, canceled: true };
+  try {
+    if (fs.statSync(res.filePaths[0]).size > 20 * 1024 * 1024) return { ok: false, error: 'That file is too big to be a Zruxr backup.' };
+    const data = backupMod.parse(fs.readFileSync(res.filePaths[0], 'utf8'));
+    if (!data) return { ok: false, error: 'That file is not a Zruxr backup.' };
+    const merged = backupMod.merge(loadLibrary(), data.games, (p) => { try { return fs.existsSync(p); } catch { return false; } });
+    saveLibrary(merged.games);
+    const next = loadSettings();
+    next.collections = backupMod.mergeCollections(next.collections, data.collections);
+    const s = data.settings;
+    if (['small', 'medium', 'large'].includes(s.cardSize)) next.cardSize = s.cardSize;
+    if (['name', 'recent', 'played', 'added'].includes(s.sort)) next.sort = s.sort;
+    if (THEME_BARS[s.theme]) { next.theme = s.theme; applyThemeBar(s.theme); }
+    for (const k of ['startupAnimation', 'splashTrail', 'showDiscover', 'showDownloads', 'closeToTray', 'notifyFriends', 'simpleHost', 'sounds', 'blurAdult']) if (typeof s[k] === 'boolean') next[k] = s[k];
+    fs.mkdirSync(dataDir(), { recursive: true });
+    writeFileAtomic(settingsFile(), JSON.stringify(next, null, 2));
+    for (const g of merged.games) if (!g.cover && g.path) queueCover(g.id);
+    pushLibrary();
+    scheduleSync();
+    return { ok: true, added: merged.added, updated: merged.updated, settings: next };
+  } catch (e) { return { ok: false, error: 'Could not read that file.' }; }
 });
 
 ipcMain.handle('app:info', () => ({
@@ -1317,11 +1457,26 @@ app.whenReady().then(() => {
   });
   createWindow();
   createTray();
+  setTimeout(scanSizes, 20 * 1000);
 
   cloud.init();
   if (cloud.isSignedIn()) {
     cloud.friends.ensure().then(() => { shareLibrary(true); pollFriends(); }).catch(() => {}); // so friends can find this username
   }
+  const toolStore = toolsMod.createStore({
+    fetchText: async (url) => { const r = await net.fetch(url, { signal: AbortSignal.timeout(10000) }); if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); },
+    configFile: path.join(__dirname, 'tools-config.json'),
+    localFile: path.join(__dirname, 'tools.json'),
+    cacheFile: path.join(dataDir(), 'tools-cache.json'),
+    sourcesFile: path.join(dataDir(), 'tool-sources.json'),
+  });
+  ipcMain.handle('tools:list', async () => (await toolStore.list()).map(toolsMod.publicTool));
+  ipcMain.handle('tools:sources', () => toolStore.sources().map(({ url, ...s }) => ({ ...s, url })));
+  ipcMain.handle('tools:addSource', async (_e, url) => toolStore.addSource(url));
+  ipcMain.handle('tools:removeSource', (_e, id) => toolStore.removeSource(String(id)));
+  ipcMain.handle('secret:state', () => secret.state());
+  ipcMain.handle('secret:openRepo', (_e, id) => { const u = Number.isInteger(id) ? secret.repoUrl(id) : null; if (u) shell.openExternal(u); return !!u; });
+  ipcMain.handle('secret:unlock', (_e, code) => { const r = secret.unlock(code); return { ...r, ...secret.state() }; });
   updater.init(send, {
     isBusy: () => running.size > 0,
     // the tray and the hidden window must not hold the app open while the installer is trying to replace it
@@ -1331,6 +1486,8 @@ app.whenReady().then(() => {
     send,
     dataDir,
     getSimpleHost: () => loadSettings().simpleHost,
+    getSecretLink: () => secret.link(),
+    getTool: async (id) => (await toolStore.list()).find((t) => t.id === id) || null,
     getDownloadDir: () => loadSettings().downloadDir || path.join(dataDir(), 'Games'), // default: inside the launcher's own folder
     setDownloadDir: (dir) => {
       const next = { ...loadSettings(), downloadDir: dir };
@@ -1357,6 +1514,8 @@ app.whenReady().then(() => {
     coversDir,
     computeTint,
   });
+  sourcesApi.setLimit(loadSettings().dlLimit);
+  sourcesApi.setConnections(loadSettings().dlConnections);
   accountState.email = cloud.email();
   if (cloud.isSignedIn()) setTimeout(runSync, 2500); // after the splash has finished
 

@@ -6,7 +6,7 @@
 
 **Your games. Your files. No store.**
 
-A fast, dark game launcher for Windows. Point it at any `.exe` and Zruxr finds the cover art, tracks your play time, and keeps your library looking sharp.
+A fast, dark game launcher for Windows. Point it at any `.exe` and Zruxr finds the cover art, tracks your play time and keeps your library looking sharp. Browse and download games from sources you add, with trailers, screenshots and faster downloads.
 
 [![Download](https://img.shields.io/badge/Download-latest%20release-f0f0f0?style=for-the-badge&labelColor=0a0a0a)](../../releases/latest)
 
@@ -23,9 +23,97 @@ A fast, dark game launcher for Windows. Point it at any `.exe` and Zruxr finds t
 
 <br />
 
+## A quick look
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/downloads-shelves.png" alt="Downloads page with shelves" /></td>
+    <td width="50%"><img src="docs/screenshots/game-page.png" alt="Game page" /></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>Downloads.</b> Shelves, banner cards, wishlist, Surprise me</sub></td>
+    <td align="center"><sub><b>Game page.</b> Trailers, screenshots, requirements, similar games</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/stats.png" alt="Stats page" /></td>
+    <td width="50%"><img src="docs/screenshots/command-bar.png" alt="Ctrl+K command bar" /></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>Stats.</b> Daily average, busiest day, 7-day chart</sub></td>
+    <td align="center"><sub><b>Ctrl+K.</b> Search games, tabs and actions</sub></td>
+  </tr>
+</table>
+
+> The games in these pictures are made-up examples.
+
+## Shortcuts
+
+- **Ctrl+K**: search games, tabs and actions
+- **/**: search the library
+- **Right-click** a game: quick actions and details
+
+## Tools
+
+The **Tools** tab loads its list from a JSON file you host, and anyone can press **Add source** to add their own list (Pastebin, GitHub and gist links work). It says "Coming soon" until a list is set up. See [docs/TOOLS.md](docs/TOOLS.md).
+
+## Secret
+
+The **Secret** tab is locked behind a code. When unlocked it shows a list of GitHub projects you choose, as cards with an **Open on GitHub** button. The list comes from your own `secret-link.json`. See [docs/SECRET.md](docs/SECRET.md).
+
 ## Why Zruxr
 
 Most launchers want you to buy things. Zruxr doesn't sell anything. It's for the games you already have: installed from a disc, downloaded from a developer's site, from an itch.io zip, or sitting in a folder on your drive. Add the `.exe`, and it looks and feels like the rest of your library.
+
+## What's new in 3.0.0
+The biggest update yet: a new look, a new Downloads page with game pages and trailers, faster downloads, and a pile of quality-of-life features.
+
+###### New look
+- Floating game covers on the Library page that follow your mouse, a big greeting and a **Play** button for the last game you played
+- A numbers row (games, playtime, installed, downloads) and a **Jump back in** row
+- Softer glass-style panels, pill buttons and tabs, all six themes kept
+- A loading screen where game cards follow your mouse (turn it off in Settings), plus a tip and a "Welcome back" line
+- A cleaner, better-looking **Stats** page
+
+#### Downloads, rebuilt
+- **Wide banner cards** with the game's Steam banner behind them. Hover for the Download button, options count, Steam reviews and Metacritic
+- **Shelves:** "Recently added" on top, then a row per category (Big titles, Co-op, RPG, Horror and more). **Back to browse** brings you back
+- **Game pages:** click a game for its banner, description, release date and publisher, **trailers and screenshots**, system requirements and similar games
+- **Picked for you** row and a **Surprise me** button, both based on what you play
+- **Wishlist** with a star on every card
+- **"In library"** and **"Update"** badges, so you don't download a game twice and you know when a newer version is listed
+- **Disk space check** before you download, with a warning when a game won't fit
+- **Download history** with Retry, Show and Remove
+- **18+ section** with blurred covers (switch off in Settings)
+- Category chips with icons and counts
+
+#### Faster and smoother downloads
+- **Big files download in pieces over several connections at once** (Settings > Download connections), and a paused download carries on without redoing finished pieces
+- **Pause, resume, Download next and a speed limit**
+- FileKeeper now just says: click the "click here" link once and wait
+- BuzzHeavier links were removed because they stopped working. Gofile links stay but are marked "doesn't work well"
+
+#### Your library
+- **Just downloaded** row at the top of the Library
+- **Filters:** Installed, Never played, Not installed, Updates and File missing, plus **Sort > Biggest first**
+- **File missing · Find it:** if a game's file disappears, Zruxr finds the right program in its folder
+- **Collections** to group games your way
+- **Game details** with sessions and a 14-day chart
+- **Right-click menu** on games, and **Ctrl+K** to search games, tabs and actions
+- **Backup and restore** your library, play history and collections in Settings
+
+#### Tools
+- A **Tools** tab with a "New" badge, loaded from a list you host, with a warning to only download what you trust and scan everything first
+- **Add source:** anyone can add their own tools list from a Pastebin, GitHub or gist link
+
+#### Secret
+- The **Secret** tab shows a list of **GitHub projects** as cards, each with an **Open on GitHub** button, loaded from your own `secret-link.json`
+
+#### Also
+- Update check at launch, a **What's new** pop-up after updates, soft sounds (off switch in Settings)
+- A **Help** button on the empty library and the "Want to download games?" box
+- Fixed a crash when starting some downloads
+
+Full list: [CHANGELOG.md](CHANGELOG.md).
 
 ## Features
 
@@ -37,18 +125,27 @@ Most launchers want you to buy things. Zruxr doesn't sell anything. It's for the
 - **Play time that tracks itself.** Launch from Zruxr and the clock runs until the game closes. Totals are saved as you play, and a "Jump back in" banner puts your last game one click away.
 - **A library that feels good.** Hover a cover for Play, star your favorites, sort by name, last played, most played or recently added, and press `/` to search. Each cover's main colour becomes the soft glow behind it. Small, medium or large covers.
 - **Help when a game won't start.** If a game closes within about 20 seconds, or can't start, Zruxr says so and offers **Change .exe**. **Edit** also lists the other programs in the game's folder, best first, so you can switch with one click.
-- **Stats you'll actually look at.** Total hours, this week's hours, a 7-day chart and your most played games.
+- **Filters and sorting.** Installed, Never played, Not installed, Updates and File missing, plus **Biggest first**. A **Just downloaded** row sits at the top.
+- **File missing? Find it.** If a game's file disappears, Zruxr looks in its folder for the right program and fixes it for you.
+- **Collections, right-click menu and Ctrl+K** to organise and jump around quickly. **Game details** shows sessions and a 14-day chart.
+- **Backup and restore** your library, play history and collections in Settings.
+- **Stats you'll actually look at.** Total hours, this week, daily average, busiest day, a 7-day chart and your most played games.
 - **Discover, kept small.** A slim row on the home page shows what's popular on Steam: top sellers, top free, new releases and what's on sale. Click a game to open its store page. Hide it with one click, or turn it off in Settings.
 
 ### Downloads (beta)
 
-- **Sources.** Press **Add source** and paste a web address: a JSON list (including Hydra-style lists), a web page or open folder that links to files, or a direct file link. A **Downloads** tab shows a cover and a big Download button for every game. Press refresh on a source to re-read it.
-- **Browse by section.** Clickable sections like a store front: Big titles, Co-op & multiplayer, New, Open world, Shooters, RPG, Horror, Racing & sports, Survival & building, and Small & indie. Co-op and New games get a badge. Zruxr sorts games by reading the title, a built-in list of well-known games and file size, plus any `tags` or `genres` a source gives. It is a best guess, so a source can fix a game by adding `"tags": ["Co-op"]`.
-- **Search and sort.** Search the list and sort it by source order, name (A to Z or Z to A), size (largest or smallest) or date (newest or oldest). Your choice is remembered.
-- **Pick the host and the folder.** Pixeldrain downloads by itself. Gofile, FileKeeper, BuzzHeavier, FuckingFast and MediaFire open in a panel inside the launcher that tells you what to press ("Press Download and wait"; on FileKeeper, the button under the main Download button) and shows a big orange warning when a popup was blocked. Hosts that make you solve captchas are not used. Choose where each game is saved (inside Zruxr's own folder by default).
-- **Live download stats.** Every running download shows a speed graph for the last minute, current and average speed, time left, elapsed time and when it will finish, plus the combined speed of all downloads.
-- **Uninstall like Steam.** **Uninstall** deletes a game's files but keeps it in your library, with its play time and cover. Games Zruxr downloaded get an **Install** button to download them again. Uninstall shows you the exact folder first and refuses shared or system folders (Downloads, Documents, Program Files, drive roots). **Remove from library** removes the game completely.
-- **It finishes the job.** Zruxr unpacks `.rar` and `.zip` files in the background, tidies the folder, finds the game's `.exe` and adds it to your library. Up to three downloads run at once, with pause, resume and cancel.
+- **Sources.** Press **Add source** and paste a web address: a JSON list (including Hydra-style lists), a web page or open folder that links to files, or a direct file link. Press refresh on a source to re-read it.
+- **Shelves and banner cards.** Downloads opens with **Recently added**, **Picked for you** (from what you play) and a row per category. Each card has the game's banner, tags and size. Hover for the Download button, Steam reviews and Metacritic. **See all** opens a category and **Back to browse** returns. Games with no art get a clean generated cover.
+- **A page for every game.** Click a card for the banner, description, release date, publisher, **trailers and screenshots**, system requirements and similar games.
+- **Wishlist, Surprise me and badges.** Star a game to save it. **Surprise me** opens a random one. Cards show **In library** and **Update** when a source lists a newer version.
+- **18+ section.** Adult games are kept in their own section with blurred covers (switch the blur off in Settings).
+- **Search and sort.** Search the list and sort it by source order, name, size or date. Your choice is remembered.
+- **Pick the host and the folder.** Pixeldrain downloads by itself. FileKeeper, FuckingFast, MediaFire and Gofile (marked "doesn't work well") open in a panel inside the launcher that tells you what to press, and shows a big orange warning when a popup was blocked. On FileKeeper, click the "click here" link once and wait. Hosts that make you solve captchas are not used. The save window shows free disk space and warns if a game won't fit.
+- **Faster downloads.** Big files download in pieces over several connections when the host allows it (Settings > Download connections). Pause, resume, **Download next** and a speed limit all work, and a paused download carries on without redoing finished pieces.
+- **Live download stats.** Every running download shows a speed graph, current and average speed, time left and when it will finish, plus the combined speed of all downloads.
+- **Download history.** See everything you downloaded, with Retry, Show and Remove.
+- **Uninstall like Steam.** **Uninstall** deletes a game's files but keeps it in your library, with its play time and cover. Games Zruxr downloaded get an **Install** button to download them again. Uninstall shows you the exact folder first and refuses shared or system folders. **Remove from library** removes the game completely.
+- **It finishes the job.** Zruxr unpacks `.rar` and `.zip` files in the background, tidies the folder, finds the game's `.exe` and adds it to your library. Up to three downloads run at once.
 - **Fallbacks.** If a host won't work in the panel: switch host, **Open in browser**, or **I downloaded it** to hand over a file you saved yourself.
 
 See [Downloads in detail](#downloads-in-detail).
@@ -69,24 +166,48 @@ See [Downloads in detail](#downloads-in-detail).
 
 <table>
   <tr>
+    <td width="50%"><img src="docs/library.png" alt="Library" /></td>
+    <td width="50%"><img src="docs/screenshots/downloads-cards.png" alt="Downloads banner cards" /></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Library: greeting, Play button, numbers, Jump back in</sub></td>
+    <td align="center"><sub>Downloads: banner cards with hover info</sub></td>
+  </tr>
+  <tr>
     <td width="50%"><img src="docs/scan.png" alt="Scanning for installed games" /></td>
-    <td width="50%"><img src="docs/stats.png" alt="Stats tab" /></td>
+    <td width="50%"><img src="docs/settings.png" alt="Settings tab" /></td>
   </tr>
   <tr>
     <td align="center"><sub>Scan PC finds your installed games</sub></td>
-    <td align="center"><sub>Stats</sub></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="docs/settings.png" alt="Settings tab" /></td>
-    <td></td>
-  </tr>
-  <tr>
     <td align="center"><sub>Settings</sub></td>
-    <td></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/startup-screen.png" alt="Startup screen" /></td>
+    <td width="50%"><img src="docs/screenshots/download-stats.png" alt="Live download stats" /></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>The startup screen</sub></td>
+    <td align="center"><sub>Live download stats</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/friends.png" alt="Friends page" /></td>
+    <td width="50%"><img src="docs/screenshots/friend-profile.png" alt="Friend profile card" /></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Friends</sub></td>
+    <td align="center"><sub>Profile card and compare games</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/game-wont-start.png" alt="Game won't start helper" /></td>
+    <td width="50%"><img src="docs/screenshots/themes.png" alt="Themes" /></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>"Game won't start?" helper</sub></td>
+    <td align="center"><sub>Six themes</sub></td>
   </tr>
 </table>
 
-> The games shown above are made-up examples.
+> The games shown above are made-up examples. Some older pictures (startup, friends, themes) come from earlier versions and the look may differ slightly.
 
 ## Download
 
@@ -137,7 +258,7 @@ Downloads run in the background (up to three at once), with pause, resume and an
 4. The archive is deleted once it has unpacked cleanly. If unpacking fails (password, damaged file, no disk space) the archive is kept and **Retry** unpacks it again without downloading.
 5. If an archive only contains an installer (`setup.exe`), nothing is added: open the folder, run it, then use **Scan PC**.
 
-A downloaded `.exe` is added straight away. Other archive types (`.7z`, `.iso`, multi-part RARs) are downloaded but not unpacked yet.
+A downloaded `.exe` is added straight away. If a host gives you a `.torrent` file, Zruxr keeps it and shows a window explaining how to open it in a torrent app such as qBittorrent (Zruxr has no torrent client of its own). Other archive types (`.7z`, `.iso`, multi-part RARs) are downloaded but not unpacked yet.
 
 ### Hosts that open in a panel
 
@@ -224,10 +345,12 @@ If you fork this and want your own backend, create a Supabase project, then repl
 - Pages from file hosts are shown inside the launcher, but some hosts may refuse to continue in an embedded page (downloads are in beta). Use another host, **Open in browser**, or **I downloaded it**.
 - Only `.rar` and `.zip` are unpacked. `.7z`, `.iso` and multi-part RARs are left for you to extract.
 - Downloads are in beta: some hosts or games may fail, and the list only shows games with a link on a supported host.
+- No built-in torrent client: `.torrent` files are handed to your own torrent app.
 - Windows only for now.
 
 ## Roadmap
 
+- [x] 3.0.0: new Downloads page, parallel downloads, wishlist, filters, Tools
 - [ ] `.lnk` shortcut support
 - [ ] `.7z` unpacking
 - [ ] Remember each host's success rate and rank hosts automatically
@@ -252,8 +375,8 @@ To publish an update, either let GitHub do it or do it by hand.
 **Automatic (recommended).** Bump `version` in `package.json`, add the version to [CHANGELOG.md](CHANGELOG.md), commit, then push a tag that matches it:
 
 ```bash
-git tag v1.2.7
-git push origin v1.2.7
+git tag v3.0.0
+git push origin v3.0.0
 ```
 
 The **Release** workflow (`.github/workflows/release.yml`) runs the tests, checks the tag matches `package.json`, builds the installer and portable `.exe` on Windows, and publishes them with `latest.yml` and the `.blockmap` to a normal (non-draft) GitHub release. The release text is taken from `docs/release-notes/vX.Y.Z.md` if that file exists. The animated `Zruxr-Installer` is built locally with `npm run dist` and can be added to the release by hand.
