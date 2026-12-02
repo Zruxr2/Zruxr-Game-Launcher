@@ -15,14 +15,18 @@ function searchTerms(title) {
   let t = String(title || '')
     .replace(/[\[\(].*?[\]\)]/g, ' ')
     .replace(/\+.*$/, ' ')
-    .replace(/\b(v\.?\s?\d+(\.\d+)*[a-z]?|build\.?\s?\d+|update\s?\d+|patch\s?\d+|multi-?\d*|repack|dlcs?|goty|(game of the year|deluxe|ultimate|complete|gold|definitive|digital|collector'?s|premium) edition|online|co-?op)\b/gi, ' ')
+    .replace(/\b(free\s*downloads?|full\s*(bundle|game|version)|early\s*access|download|v\.?\s?\d+(\.\d+)*[a-z]?|build\.?\s?\d+|update\s?\d+|patch\s?\d+|multi-?\d*|repack|dlcs?|goty|(game of the year|deluxe|ultimate|complete|gold|definitive|digital|collector'?s|premium) edition|online|co-?op)\b/gi, ' ')
     .replace(/[_.]+/g, ' ')
     .replace(/\s+-\s+.*$/, ' ')
     .replace(/\s+/g, ' ')
     .trim();
   const out = [t];
   const words = t.split(' ');
-  for (let n = words.length - 1; n >= Math.max(2, 1) && out.length < 4; n--) out.push(words.slice(0, n).join(' '));
+  for (let n = words.length - 1; n >= 1 && out.length < 4; n--) {
+    const part = words.slice(0, n).join(' ');
+    if (n === 1 && part.length < 5) break; // one short word would match the wrong game
+    out.push(part);
+  }
   const beforeColon = t.split(/\s*[:–—]\s*/)[0].trim();
   if (beforeColon && beforeColon !== t && beforeColon.length >= 4) out.push(beforeColon);
   return [...new Set(out.filter((x) => x.length >= 2))];

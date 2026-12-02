@@ -881,6 +881,7 @@ function renderSettings() {
 
   document.getElementById('optTray').checked = settings.closeToTray !== false;
   document.getElementById('optSimpleHost').checked = settings.simpleHost !== false;
+  document.getElementById('optShowHost').checked = settings.showHostWindow === true;
   const startup = document.getElementById('optStartup');
   startup.checked = !!settings.startWithWindows;
   startup.disabled = !appInfo.packaged;
@@ -923,6 +924,7 @@ document.getElementById('sizeSeg').addEventListener('click', (e) => {
 });
 document.getElementById('optTray').addEventListener('change', (e) => saveSettings({ closeToTray: e.target.checked }));
 document.getElementById('optSimpleHost').addEventListener('change', (e) => saveSettings({ simpleHost: e.target.checked }));
+document.getElementById('optShowHost').addEventListener('change', (e) => saveSettings({ showHostWindow: e.target.checked }));
 document.getElementById('optSplash').addEventListener('change', (e) => { saveSettings({ startupAnimation: e.target.checked }); document.getElementById('optSplashTrail').disabled = !e.target.checked; });
 document.getElementById('optSplashTrail').addEventListener('change', (e) => saveSettings({ splashTrail: e.target.checked }));
 document.getElementById('optDownloads').addEventListener('change', (e) => saveSettings({ showDownloads: e.target.checked }).then(updateDownloads));
@@ -1795,7 +1797,7 @@ document.addEventListener('scroll', (e) => { if (!ctx.hidden && performance.now(
 // ----- game details -----
 const detailsDialog = document.getElementById('detailsDialog');
 const clockText = (iso) => new Date(iso).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
-function durText(sec) {
+function sessionText(sec) {
   if (sec < 60) return '<1 min';
   const m = Math.round(sec / 60);
   return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} m`;
@@ -1827,8 +1829,8 @@ function openDetails(g) {
   stat('Total played', g.playTimeSeconds ? hoursText(g.playTimeSeconds) : 'Not yet');
   stat('Last played', g.lastPlayed ? agoText(g.lastPlayed) : 'Never');
   stat('Added', g.addedAt ? new Date(g.addedAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : 'Unknown');
-  stat('Longest session', longest ? durText(longest) : 'None yet');
-  stat('Average session', avg ? durText(avg) : 'None yet');
+  stat('Longest session', longest ? sessionText(longest) : 'None yet');
+  stat('Average session', avg ? sessionText(avg) : 'None yet');
 
   const bars = document.getElementById('detBars');
   bars.replaceChildren();
@@ -1839,7 +1841,7 @@ function openDetails(g) {
     const col = make('div', 'det-col');
     const bar = make('i', 'det-bar' + (x.s ? '' : ' zero'));
     bar.style.height = x.s ? Math.max(6, Math.round((x.s / max) * 100)) + '%' : '3px';
-    col.title = `${x.d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}: ${x.s ? durText(x.s) : 'no play'}`;
+    col.title = `${x.d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}: ${x.s ? sessionText(x.s) : 'no play'}`;
     col.append(bar);
     bars.append(col);
   }
@@ -1848,7 +1850,7 @@ function openDetails(g) {
   if (!sessions.length) list.append(make('p', 'det-none', 'Sessions of a minute or more will show here after you play.'));
   for (const s of sessions.slice(-8).reverse()) {
     const row = make('div', 'det-row');
-    row.append(make('span', '', clockText(s.at)), make('b', '', durText(s.seconds)));
+    row.append(make('span', '', clockText(s.at)), make('b', '', sessionText(s.seconds)));
     list.append(row);
   }
   if (!detailsDialog.open) detailsDialog.showModal();
@@ -1981,6 +1983,12 @@ document.getElementById('backupLoad').addEventListener('click', async () => {
 
 // ---------- What's new after an update ----------
 const WHATS_NEW = {
+  '3.0.1': [
+    'FileKeeper downloads now start by themselves. A small card shows the steps and the window only pops up if you are needed.',
+    'Covers: titles with \u201cFree Download\u201d in the name now find their art, and games with none get a clean made-up cover.',
+    'Your sources refresh every time Zruxr opens.',
+    'Fixed the download stats labels and the speed graph.',
+  ],
   '3.0.0': [
     'Downloads has a new look: shelves, banner cards, and a page for every game with trailers.',
     'Surprise me, Picked for you and a Wishlist.',
@@ -2406,12 +2414,13 @@ function speedGraph(d) {
   }
   if (data.length >= 2) {
     const max = Math.max(...data, 1) * 1.15;
-    const step = W / 119; // always 120 slots wide, so the graph fills from the right
-    const x0 = W - (data.length - 1) * step;
+    const slots = Math.max(data.length, 30); // starts small: a new download stretches across, then scrolls once it has a full window
+    const step = W / (slots - 1);
+    const x0 = 0; // grows from the left, then shows the last ~2 minutes
     const pts = data.map((v, i) => [x0 + i * step, H - PAD - (v / max) * (H - PAD * 2)]);
     const line = pts.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`).join(' ');
     const area = document.createElementNS(SVG_NS, 'path');
-    area.setAttribute('d', `${line} L${W} ${H} L${x0.toFixed(1)} ${H} Z`);
+    area.setAttribute('d', `${line} L${pts[pts.length - 1][0].toFixed(1)} ${H} L${x0.toFixed(1)} ${H} Z`);
     area.setAttribute('class', 'dl-area');
     const stroke = document.createElementNS(SVG_NS, 'path');
     stroke.setAttribute('d', line);
@@ -2683,6 +2692,38 @@ function flashPopupBlocked(text) {
   void hostHintEl.offsetWidth; // restart the shake each time another popup is blocked
   hostHintEl.classList.add('alert');
 }
+
+// ----- the quiet progress card (FileKeeper working in the background) -----
+const hostPill = document.getElementById('hostPill');
+const hostPillTitle = document.getElementById('hostPillTitle');
+const hostPillStep = document.getElementById('hostPillStep');
+let hostPillId = null, hostPillTimer = null;
+const PILL_STEPS = { open: 'Opening FileKeeper…', click: 'Starting your download…' };
+function hidePill() {
+  clearTimeout(hostPillTimer);
+  hostPill.classList.remove('show');
+  hostPillTimer = setTimeout(() => { hostPill.hidden = true; hostPill.classList.remove('done'); }, 380);
+}
+window.launcher.onHostWait((p) => {
+  clearTimeout(hostPillTimer);
+  hostPillId = p.id;
+  hostPillTitle.textContent = String(p.title || '').replace(/[\[(].*?[\])]/g, ' ').replace(/\b(free\s*download|v\.?\d[\w.]*)\b/gi, ' ').replace(/\s+/g, ' ').trim() || 'Getting your download';
+  hostPillStep.textContent = PILL_STEPS[p.step] || PILL_STEPS.open;
+  hostPill.classList.remove('done');
+  if (hostPill.hidden) { hostPill.hidden = false; void hostPill.offsetWidth; }
+  hostPill.classList.add('show');
+});
+window.launcher.onHostWaitEnd((p) => {
+  if (p.id !== hostPillId) return;
+  if (p.reason === 'started') {
+    hostPillStep.textContent = 'Download started';
+    hostPill.classList.add('done');
+    hostPillId = null;
+    clearTimeout(hostPillTimer);
+    hostPillTimer = setTimeout(hidePill, 1700);
+  } else { hostPillId = null; hidePill(); }
+});
+document.getElementById('hostPillCancel').addEventListener('click', () => { if (hostPillId) window.launcher.hostClose(hostPillId); });
 window.launcher.onHostOpen((p) => {
   hostPanelId = p.id;
   const L = p.layout || {};
@@ -2695,6 +2736,7 @@ window.launcher.onHostOpen((p) => {
   showHostSub(p.host ? `${p.host} · the download starts by itself` : 'Opening the page…');
   showHostHint(p.hint);
   renderHostLinks(p.links, p.id);
+  document.getElementById('hostWait').hidden = !/filekeeper/i.test(String(p.host || ''));
   hostPanel.hidden = false;
 });
 window.launcher.onHostStatus((p) => {
@@ -3035,17 +3077,32 @@ const bannerObserver = new IntersectionObserver((entries) => {
       }
       if (info && !info.miss) {
         const st = card.querySelector('.dw-stats');
-        if (st && info.reviews) st.append(statChip('people', `${new Intl.NumberFormat().format(info.reviews)} Steam reviews`));
-        if (st && info.metacritic) st.append(statChip('star', `${info.metacritic}`));
+        if (st && info.reviews) st.append(cardStat('people', `${new Intl.NumberFormat().format(info.reviews)} Steam reviews`));
+        if (st && info.metacritic) st.append(cardStat('star', `${info.metacritic}`));
         const tags = card.querySelector('.dw-tags');
         if (tags && !tags.children.length) for (const t of (info.genres || []).slice(0, 2)) tags.append(make('span', 'dw-tag', t));
       }
     });
   }
 }, { rootMargin: '300px' });
+
+// A made-up cover for games with no picture anywhere: a calm colour picked from the name plus a big first letter.
+function nameHue(title) { let h = 0; for (const ch of cleanName(title)) h = (h * 31 + ch.charCodeAt(0)) % 360; return h; }
+function paintGenerated(card, bg, title) {
+  if (card.classList.contains('has-art') || bg.querySelector('.dw-letter')) return;
+  const hue = nameHue(title);
+  bg.style.backgroundImage = 'none';
+  bg.style.backgroundColor = `hsl(${hue}, 24%, 22%)`;
+  const letter = make('span', 'dw-letter', (cleanName(title).trim()[0] || '?').toUpperCase());
+  bg.append(letter);
+  card.classList.add('gen-art');
+}
 function coverFallback(card, bg, title) {
   const known = coverMemo.get(title);
-  const use = (c) => { if (c && c.file) { bg.style.backgroundImage = `url("${coverUrl(c.file)}")`; card.classList.add('has-art', 'portrait'); } };
+  const use = (c) => {
+    if (c && c.file) { bg.style.backgroundImage = `url("${coverUrl(c.file)}")`; card.classList.add('has-art', 'portrait'); }
+    else paintGenerated(card, bg, title); // nothing found anywhere: a clean made-up cover, never an empty box
+  };
   if (known && known.file) return use(known);
   if (!coverMemo.has(title)) coverMemo.set(title, window.launcher.sourceCover(title).catch(() => null).then((x) => { coverMemo.set(title, x); return x; }));
   Promise.resolve(coverMemo.get(title)).then(use);
@@ -3137,7 +3194,7 @@ const STAT_ICONS = {
   people: '<circle cx="9" cy="8" r="3.2"/><path d="M3 19c0-3.2 2.7-5 6-5s6 1.8 6 5"/><path d="M16 5.5a3 3 0 010 5.5M18 14.5c1.8.7 3 2.2 3 4.5"/>',
   star: '<path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9l-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z"/>',
 };
-function statChip(kind, text) {
+function cardStat(kind, text) {
   const s = make('span', 'dw-stat');
   s.innerHTML = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${STAT_ICONS[kind]}</svg>`;
   s.append(make('span', '', text));
@@ -3175,7 +3232,7 @@ function dlCard(it) {
   for (const m of [it.size, it.sourceName]) if (m) meta.append(make('span', '', m));
   const stats = make('div', 'dw-stats');
   const nOpts = new Set((it.hosts || []).map((h) => h.label)).size || 1;
-  stats.append(statChip('dl', `${nOpts} download option${nOpts === 1 ? '' : 's'}`));
+  stats.append(cardStat('dl', `${nOpts} download option${nOpts === 1 ? '' : 's'}`));
   const foot = make('div', 'dw-foot');
   foot.append(meta, bigButton(it));
   body.append(top, name, tags, stats, foot);
@@ -3321,7 +3378,7 @@ function paintDlDetail(it, info) {
   const hero = make('div', 'dd-hero' + (veiled ? ' veiled' : ''));
   const heroPic = ok ? (info.shots && info.shots.length > 1 ? info.shots[info.shots.length - 1] : info.header) : null;
   if (heroPic && !veiled) hero.style.backgroundImage = `url("${shotSrc(heroPic)}")`;
-  else hero.classList.add('no-pic');
+  else { hero.classList.add('no-pic'); hero.style.backgroundColor = `hsl(${nameHue(it.title)}, 24%, 22%)`; }
   const actions = make('div', 'dd-actions');
   const when = it.date ? Date.parse(it.date) : NaN;
   const left = make('div', 'dd-act-left');

@@ -98,6 +98,8 @@ contextBridge.exposeInMainWorld('launcher', {
   onSourcesChanged: (cb) => ipcRenderer.on('sources:changed', () => cb()),
   onHostOpen: (cb) => ipcRenderer.on('hostview:open', (_e, p) => cb(p)),
   onHostStatus: (cb) => ipcRenderer.on('hostview:status', (_e, p) => cb(p)),
+  onHostWait: (cb) => ipcRenderer.on('hostview:wait', (_e, p) => cb(p)),
+  onHostWaitEnd: (cb) => ipcRenderer.on('hostview:waitEnd', (_e, p) => cb(p)),
   onHostClose: (cb) => ipcRenderer.on('hostview:close', (_e, p) => cb(p)),
   onDownloads: (cb) => ipcRenderer.on('downloads:changed', (_e, list) => cb(list)),
   suggestExes: (id) => ipcRenderer.invoke('game:suggestExes', id),

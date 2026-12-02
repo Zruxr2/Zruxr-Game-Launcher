@@ -6,6 +6,26 @@ For versions before 1.2.4, see the [Releases](../../releases) page.
 
 ## [Unreleased]
 
+## [3.0.1] - 2026-12-03
+
+FileKeeper downloads now start by themselves, covers are better, and sources refresh when you open Zruxr.
+
+### Added
+
+- **FileKeeper downloads start by themselves, quietly.** FileKeeper loads in the background and a small animated card shows the steps (Opening FileKeeper, Starting your download, Download started). The launcher presses the "click here" link once the page's countdown is over. If it needs you (the link didn't work, the page failed to load, or a check appears), the window comes to the front. **Settings > Show the FileKeeper window** always shows it instead.
+- **Sources refresh on launch.** Every source is read again a few seconds after the launcher opens, so the lists are always fresh. A source that can't be reached keeps its old list.
+- **Generated covers.** Games with no picture anywhere get a calm colour from their name and a big first letter instead of an empty card.
+
+### Changed
+
+- **FileKeeper** hint now says it starts by itself, and to click the "click here" link once if nothing happens.
+
+### Fixed
+
+- Covers were missing for titles with "Free Download", "Full Bundle" and similar words in the name. Those words are ignored when searching, and a longer title also falls back to its first word.
+- Download stats showed numbers with no labels and the speed graph sat in the corner. The labels are back, and the graph now starts at the left and grows.
+- Game details showed session lengths in the wrong format.
+
 ## [3.0.0] - 2026-12-01
 
 A big update: new look, rebuilt Downloads with game pages and trailers, faster downloads and many library features.
@@ -40,7 +60,6 @@ A big update: new look, rebuilt Downloads with game pages and trailers, faster d
 - **New look.** Library with floating covers that follow your mouse, a big greeting with a Play button, a numbers row and "Jump back in". Pill buttons and tabs, glass captions, rounder panels. All six themes kept.
 - **Stats page** redesigned (daily average, busiest day, taller chart).
 - **Download categories** are rounded chips with icons and counts.
-- **FileKeeper** hint now says: click the "click here" link once, then wait.
 - **Gofile** links stay but show "(doesn't work well)" and are no longer picked first.
 
 ### Removed
@@ -176,7 +195,8 @@ Downloads now finish the job: they land in the launcher's own folder, archives a
 - Only `.rar` and `.zip` are unpacked. `.7z`, `.iso` and multi-part RARs are downloaded but left for you to extract.
 - A page download can't resume after a restart; Retry reopens the page.
 
-[Unreleased]: ../../compare/v3.0.0...HEAD
+[Unreleased]: ../../compare/v3.0.1...HEAD
+[3.0.1]: ../../compare/v3.0.0...v3.0.1
 [3.0.0]: ../../compare/v1.2.8...v3.0.0
 [1.2.8]: ../../compare/v1.2.7...v1.2.8
 [1.2.7]: ../../compare/v1.2.6...v1.2.7

@@ -64,6 +64,13 @@ The **Secret** tab is locked behind a code. When unlocked it shows a list of Git
 
 Most launchers want you to buy things. Zruxr doesn't sell anything. It's for the games you already have: installed from a disc, downloaded from a developer's site, from an itch.io zip, or sitting in a folder on your drive. Add the `.exe`, and it looks and feels like the rest of your library.
 
+## What's new in 3.0.1
+
+- **FileKeeper starts by itself.** It loads quietly in the background with a small progress card, and the window only pops up if you are needed
+- **Sources refresh every time you open Zruxr**
+- **Better covers:** titles with "Free Download" in the name find their art, and games with none get a clean generated cover
+- Fixed the download stats labels and speed graph
+
 ## What's new in 3.0.0
 The biggest update yet: a new look, a new Downloads page with game pages and trailers, faster downloads, and a pile of quality-of-life features.
 
@@ -89,7 +96,7 @@ The biggest update yet: a new look, a new Downloads page with game pages and tra
 #### Faster and smoother downloads
 - **Big files download in pieces over several connections at once** (Settings > Download connections), and a paused download carries on without redoing finished pieces
 - **Pause, resume, Download next and a speed limit**
-- FileKeeper now just says: click the "click here" link once and wait
+- FileKeeper starts by itself, quietly: a small progress card shows while it works in the background, and the window only pops up if you're needed
 - BuzzHeavier links were removed because they stopped working. Gofile links stay but are marked "doesn't work well"
 
 #### Your library
@@ -140,7 +147,7 @@ Full list: [CHANGELOG.md](CHANGELOG.md).
 - **Wishlist, Surprise me and badges.** Star a game to save it. **Surprise me** opens a random one. Cards show **In library** and **Update** when a source lists a newer version.
 - **18+ section.** Adult games are kept in their own section with blurred covers (switch the blur off in Settings).
 - **Search and sort.** Search the list and sort it by source order, name, size or date. Your choice is remembered.
-- **Pick the host and the folder.** Pixeldrain downloads by itself. FileKeeper, FuckingFast, MediaFire and Gofile (marked "doesn't work well") open in a panel inside the launcher that tells you what to press, and shows a big orange warning when a popup was blocked. On FileKeeper, click the "click here" link once and wait. Hosts that make you solve captchas are not used. The save window shows free disk space and warns if a game won't fit.
+- **Pick the host and the folder.** Pixeldrain downloads by itself. FileKeeper, FuckingFast, MediaFire and Gofile (marked "doesn't work well") open in a panel inside the launcher that tells you what to press, and shows a big orange warning when a popup was blocked. FileKeeper works quietly in the background and starts by itself; the window only pops up if you're needed (or turn on "Show the FileKeeper window" in Settings). Hosts that make you solve captchas are not used. The save window shows free disk space and warns if a game won't fit.
 - **Faster downloads.** Big files download in pieces over several connections when the host allows it (Settings > Download connections). Pause, resume, **Download next** and a speed limit all work, and a paused download carries on without redoing finished pieces.
 - **Live download stats.** Every running download shows a speed graph, current and average speed, time left and when it will finish, plus the combined speed of all downloads.
 - **Download history.** See everything you downloaded, with Retry, Show and Remove.
@@ -271,7 +278,7 @@ Pixeldrain links are fetched by the launcher itself. For any other `https` link,
 
 Safety rules for the panel: it is sandboxed with its own cookies, pop-ups to other sites are blocked (a pop-up from the same site is followed), it can only visit public web pages (never your PC or home network), and an unexpected program download from an ad (`.msi`, `.scr`, `.apk`, and so on) is refused. A `.exe` that comes from a web page is never added to your library automatically.
 
-Sources are re-read once automatically after an update that changes the host rules (as in 1.2.4), so the current rules apply. Press refresh on a source any time to re-read it.
+Sources are re-read once automatically after an update that changes the host rules (as in 1.2.4), so the current rules apply. Every source is also re-read each time the launcher opens, and you can press refresh on a source any time.
 
 ### Marking a host as having problems
 
@@ -350,7 +357,8 @@ If you fork this and want your own backend, create a Supabase project, then repl
 
 ## Roadmap
 
-- [x] 3.0.0: new Downloads page, parallel downloads, wishlist, filters, Tools
+- [x] 3.0: new Downloads page, parallel downloads, wishlist, filters, Tools
+- [x] 3.0.1: quiet FileKeeper downloads, better covers, sources refresh on launch
 - [ ] `.lnk` shortcut support
 - [ ] `.7z` unpacking
 - [ ] Remember each host's success rate and rank hosts automatically
@@ -375,8 +383,8 @@ To publish an update, either let GitHub do it or do it by hand.
 **Automatic (recommended).** Bump `version` in `package.json`, add the version to [CHANGELOG.md](CHANGELOG.md), commit, then push a tag that matches it:
 
 ```bash
-git tag v3.0.0
-git push origin v3.0.0
+git tag v3.0.1
+git push origin v3.0.1
 ```
 
 The **Release** workflow (`.github/workflows/release.yml`) runs the tests, checks the tag matches `package.json`, builds the installer and portable `.exe` on Windows, and publishes them with `latest.yml` and the `.blockmap` to a normal (non-draft) GitHub release. The release text is taken from `docs/release-notes/vX.Y.Z.md` if that file exists. The animated `Zruxr-Installer` is built locally with `npm run dist` and can be added to the release by hand.

@@ -2138,3 +2138,12 @@ button.pop-avatar:active { transform: scale(.95); }
 .save-actions { display: flex; flex-direction: column; gap: 8px; align-items: stretch; }
 .save-actions .btn { width: 100%; height: 42px; }
 .save-actions .link { align-self: center; margin-top: 4px; }
+
+/* behind the FileKeeper page: the same "Downloading" screen, so there is never a white or empty moment before the page paints */
+.host-wait { position: absolute; left: 0; right: 0; top: var(--hp-head, 104px); bottom: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #9a9aa5; font-size: 14px; text-align: center; padding: 0 24px; pointer-events: none; }
+.host-wait[hidden] { display: none; }
+.host-wait i { width: 70px; height: 70px; border-radius: 50%; border: 3px solid #25252c; border-top-color: #f1f1f4; animation: hostSpin 1.1s linear infinite; }
+.host-wait b { margin-top: 26px; font-size: 24px; font-weight: 600; letter-spacing: -.01em; color: #f1f1f4; }
+.host-wait span { margin-top: 8px; max-width: 420px; line-height: 1.5; }
+@keyframes hostSpin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .host-wait i { animation: none; } }

@@ -79,7 +79,8 @@ function searchTitle(title) {
   s = s.replace(/[_]+/g, ' ').replace(/(?<=[a-z0-9])\.(?=[a-z0-9])/gi, ' ');
   s = s.replace(/\s+(v|ver|version)\.?\s?\d.*$/i, ' ').replace(/\s+build\s?\d.*$/i, ' ');
   s = s.replace(/\s+\+\s*\d+\s*dlcs?.*$/i, ' ');
-  s = s.replace(/\b(repack|portable|setup|installer|win64|win32|x64|x86)\b/gi, ' ');
+  s = s.replace(/\b(free\s*downloads?|full\s*(bundle|game|version)|early\s*access|repack|portable|setup|installer|win64|win32|x64|x86)\b/gi, ' ');
+  s = s.replace(/\s+download\s*$/i, ' ');
   s = s.replace(/\s+-\s*[A-Za-z0-9]{2,12}$/, ' ');
   return s.replace(/\s+/g, ' ').replace(/^[\s\-:]+|[\s\-:]+$/g, '');
 }

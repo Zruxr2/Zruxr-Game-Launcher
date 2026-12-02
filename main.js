@@ -67,7 +67,7 @@ function applyThemeBar(name) {
 }
 
 const settingsFile = () => path.join(dataDir(), 'settings.json');
-const DEFAULT_SETTINGS = { cardSize: 'medium', startupAnimation: true, splashTrail: true, startWithWindows: false, sort: 'name', showDiscover: true, showDownloads: true, promoDismissed: false, downloadDir: '', theme: 'dark', closeToTray: true, notifyFriends: true, simpleHost: true, toolsSeen: false, toolsAnnounced: false, collections: [], sounds: true, lastSeenVersion: '', dlLimit: 0, dlConnections: 4, blurAdult: true, wishlist: [] };
+const DEFAULT_SETTINGS = { cardSize: 'medium', startupAnimation: true, splashTrail: true, startWithWindows: false, sort: 'name', showDiscover: true, showDownloads: true, promoDismissed: false, downloadDir: '', theme: 'dark', closeToTray: true, notifyFriends: true, simpleHost: true, showHostWindow: false, toolsSeen: false, toolsAnnounced: false, collections: [], sounds: true, lastSeenVersion: '', dlLimit: 0, dlConnections: 4, blurAdult: true, wishlist: [] };
 
 function loadSettings() {
   try {
@@ -1000,6 +1000,7 @@ ipcMain.handle('settings:set', (_e, patch) => {
   if (typeof patch.welcomeSeen === 'boolean') next.welcomeSeen = patch.welcomeSeen;
   if (typeof patch.notifyFriends === 'boolean') next.notifyFriends = patch.notifyFriends;
   if (typeof patch.simpleHost === 'boolean') next.simpleHost = patch.simpleHost;
+  if (typeof patch.showHostWindow === 'boolean') next.showHostWindow = patch.showHostWindow;
   if (typeof patch.toolsSeen === 'boolean') next.toolsSeen = patch.toolsSeen;
   if (typeof patch.toolsAnnounced === 'boolean') next.toolsAnnounced = patch.toolsAnnounced;
   if (typeof patch.sounds === 'boolean') next.sounds = patch.sounds;
@@ -1045,7 +1046,7 @@ ipcMain.handle('backup:import', async () => {
     if (['small', 'medium', 'large'].includes(s.cardSize)) next.cardSize = s.cardSize;
     if (['name', 'recent', 'played', 'added'].includes(s.sort)) next.sort = s.sort;
     if (THEME_BARS[s.theme]) { next.theme = s.theme; applyThemeBar(s.theme); }
-    for (const k of ['startupAnimation', 'splashTrail', 'showDiscover', 'showDownloads', 'closeToTray', 'notifyFriends', 'simpleHost', 'sounds', 'blurAdult']) if (typeof s[k] === 'boolean') next[k] = s[k];
+    for (const k of ['startupAnimation', 'splashTrail', 'showDiscover', 'showDownloads', 'closeToTray', 'notifyFriends', 'simpleHost', 'showHostWindow', 'sounds', 'blurAdult']) if (typeof s[k] === 'boolean') next[k] = s[k];
     fs.mkdirSync(dataDir(), { recursive: true });
     writeFileAtomic(settingsFile(), JSON.stringify(next, null, 2));
     for (const g of merged.games) if (!g.cover && g.path) queueCover(g.id);
@@ -1486,6 +1487,7 @@ app.whenReady().then(() => {
     send,
     dataDir,
     getSimpleHost: () => loadSettings().simpleHost,
+    getShowHostWindow: () => loadSettings().showHostWindow,
     getSecretLink: () => secret.link(),
     getTool: async (id) => (await toolStore.list()).find((t) => t.id === id) || null,
     getDownloadDir: () => loadSettings().downloadDir || path.join(dataDir(), 'Games'), // default: inside the launcher's own folder

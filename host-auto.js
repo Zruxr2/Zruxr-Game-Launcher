@@ -8,12 +8,18 @@
 //   3. covers the page with a plain dark screen and puts just that line in the middle. The person presses the link themselves (a real click).
 // It never gives up for good after one bad moment: it keeps looking for up to 10 minutes. "Show the whole page" is always there as a way out.
 
-function spotlightScript(hostKey, hint) {
+function spotlightScript(hostKey, hint, opts) {
   const message = JSON.stringify(String(hint || '').slice(0, 200));
+  const auto = !!(opts && opts.auto);
+  const hidden = !!(opts && opts.hidden); // the window is not on screen: give up and call the person sooner
   return `(() => {
   if (window.__zrSpot) return;
   window.__zrSpot = true;
   const HINT = ${message};
+  const AUTO = ${auto};
+  const HIDDEN = ${hidden};
+  const AUTO_FALLBACK_MS = HIDDEN ? 12000 : 20000;
+  const NO_LINE_MS = HIDDEN ? 30000 : 60000; // if the automatic click did nothing this long after the link showed up, hand the link to the person
   const T0 = Date.now();
   const LOG = [];
   const note = (m) => { if (LOG.length < 80) LOG.push('+' + (Date.now() - T0) + 'ms ' + m); };
@@ -35,7 +41,7 @@ function spotlightScript(hostKey, hint) {
     return null;
   };
 
-  let backdrop = null, msgEl = null, bigEl = null, target = null, saved = '', wrapped = [], off = false, timer = null, watch = null;
+  let backdrop = null, msgEl = null, bigEl = null, spinEl = null, lineSeenAt = 0, fallback = false, target = null, saved = '', wrapped = [], off = false, timer = null, watch = null;
   let cand = null, stable = 0, badTries = 0;
   const style = document.createElement('style');
   style.textContent = '.zr-block, .zr-block * { color: #e8e8ee !important; background: transparent !important; text-align: center !important; font-size: 17px !important; line-height: 1.6 !important; }'
@@ -54,7 +60,32 @@ function spotlightScript(hostKey, hint) {
       full.textContent = 'Show the whole page';
       full.style.cssText = 'position:absolute;bottom:18px;background:none;border:0;color:#8a8a93;text-decoration:underline;cursor:pointer;font:13px system-ui,sans-serif';
       full.onclick = () => stop('person pressed Show the whole page');
-      backdrop.append(msgEl, bigEl, full);
+      if (AUTO) {
+        // The plain "Downloading" screen: a ring with an arrow, a title and one calm line. Clicks pass through it.
+        backdrop.style.cssText = 'position:fixed;inset:0;z-index:2147483646;background:radial-gradient(circle at 50% 38%,#17171c 0,#0b0b0d 68%);display:flex;flex-direction:column;align-items:center;justify-content:center;font:14px system-ui,-apple-system,"Segoe UI",sans-serif;color:#9a9aa5;pointer-events:none';
+        full.style.pointerEvents = 'auto';
+        full.style.color = '#7d7d88';
+        const kf = document.createElement('style');
+        kf.textContent = '@keyframes zrspin{to{transform:rotate(360deg)}}@keyframes zrnudge{0%,100%{opacity:.55;transform:translateY(-2px)}50%{opacity:1;transform:translateY(2px)}}'
+          + '@media (prefers-reduced-motion:reduce){#zr-backdrop *{animation:none!important}}';
+        const NS = 'http://www.w3.org/2000/svg';
+        const svg = document.createElementNS(NS, 'svg');
+        svg.setAttribute('width', '76'); svg.setAttribute('height', '76'); svg.setAttribute('viewBox', '0 0 76 76'); svg.setAttribute('aria-hidden', 'true');
+        const mkc = (stroke, extra) => { const c = document.createElementNS(NS, 'circle'); c.setAttribute('cx', '38'); c.setAttribute('cy', '38'); c.setAttribute('r', '33'); c.setAttribute('fill', 'none'); c.setAttribute('stroke', stroke); c.setAttribute('stroke-width', '3'); for (const [k, v] of Object.entries(extra || {})) c.setAttribute(k, v); return c; };
+        const arc = mkc('#f1f1f4', { 'stroke-dasharray': '58 150', 'stroke-linecap': 'round' });
+        arc.style.cssText = 'transform-origin:38px 38px;animation:zrspin 1.1s linear infinite';
+        const arrow = document.createElementNS(NS, 'path');
+        arrow.setAttribute('d', 'M38 26v20m-9-8l9 9 9-9');
+        arrow.setAttribute('fill', 'none'); arrow.setAttribute('stroke', '#f1f1f4'); arrow.setAttribute('stroke-width', '3.2'); arrow.setAttribute('stroke-linecap', 'round'); arrow.setAttribute('stroke-linejoin', 'round');
+        arrow.style.cssText = 'animation:zrnudge 1.6s ease-in-out infinite';
+        svg.append(mkc('#25252c'), arc, arrow);
+        const title = document.createElement('div');
+        title.textContent = 'Downloading\u2026';
+        title.style.cssText = 'margin-top:26px;font:600 24px system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:-.01em;color:#f1f1f4';
+        msgEl.style.cssText = 'margin:8px 24px 0;max-width:420px;text-align:center;line-height:1.5;font-size:14px;color:#9a9aa5';
+        spinEl = svg;
+        backdrop.append(kf, svg, title, msgEl, full);
+      } else backdrop.append(msgEl, bigEl, full);
       document.documentElement.append(backdrop);
     }
     msgEl.textContent = msg;
@@ -67,8 +98,10 @@ function spotlightScript(hostKey, hint) {
     for (const [n, st] of wrapped) { if (st) n.setAttribute('style', st); else n.removeAttribute('style'); }
     wrapped = [];
   };
+  const showPage = () => document.documentElement.setAttribute('data-zr-show', '1'); // lets the launcher's "hide the page" style go
   const stop = (why) => { // back to the normal page for good
     note('stop: ' + why);
+    showPage();
     off = true;
     release();
     style.remove();
@@ -105,9 +138,23 @@ function spotlightScript(hostKey, hint) {
     return true;
   };
 
+  const waitingScreen = () => ensureBackdrop('This starts by itself. It can take a few seconds.', '');
   const tick = () => {
     if (off) return;
     const ms = Date.now() - T0;
+    if (AUTO && !fallback) {
+      // Show the plain "Downloading" screen right away; the launcher presses the link for the person once it is there.
+      if (!backdrop) waitingScreen();
+      const l = (document.readyState === 'complete' || ms > 3000) ? findLine() : null;
+      if (l && l === cand) stable++; else { cand = l; stable = l ? 1 : 0; }
+      // The page's own countdown must be over first ("Generating download link… LAUNCH IN 2S"): a click before that does nothing.
+      const counting = /launch in\s*\d|generating download link/i.test((document.body && document.body.innerText) || '');
+      if (l && stable >= 2 && !lineSeenAt && !counting) { lineSeenAt = Date.now(); note('click-here line is on screen, waiting for the launcher to press it'); if (msgEl) msgEl.textContent = 'Starting your download\u2026'; }
+      if ((lineSeenAt && Date.now() - lineSeenAt > AUTO_FALLBACK_MS) || ms > NO_LINE_MS) {
+        fallback = true; hideBackdrop(); spinEl = null; showPage();
+        note(lineSeenAt ? 'automatic click did not start a download, showing the link' : 'no click-here line in time, showing the page');
+      } else return;
+    }
     if (target) {
       // keep it until the page removes it; if the page takes it away, go back to waiting
       if (!document.contains(target) || !shown(target.querySelector('a, button, [role=button]') || target)) { note('line went away'); release(); hideBackdrop(); cand = null; stable = 0; }
@@ -120,6 +167,29 @@ function spotlightScript(hostKey, hint) {
       if (apply(line)) return;
       if (badTries >= 4) return stop('line never became visible');
     }
+  };
+
+  // For the launcher (window hidden): how far along is it, and a way to say "you are needed now".
+  window.__zrState = () => ({ seen: !!lineSeenAt, fallback, off });
+  window.__zrReveal = () => {
+    if (off) return;
+    fallback = true; hideBackdrop(); spinEl = null; showPage();
+    note('the launcher brought the window to the front');
+  };
+
+  // Where the launcher should press (a real mouse click, so the host sees a normal visit). Only the "click here" link
+  // inside the click-here line, and only when nothing else is on top of it.
+  window.__zrClickPoint = () => {
+    if (off || fallback || !AUTO || !lineSeenAt || !cand || !document.contains(cand)) return null;
+    const link = [...cand.querySelectorAll('#download-link, a, button, [role=button]')].find((el) => /^click here\.?$/i.test(text(el)) && shown(el));
+    if (!link) return null;
+    link.scrollIntoView({ block: 'center' });
+    const r = link.getBoundingClientRect();
+    const x = Math.round(r.left + r.width / 2), y = Math.round(r.top + r.height / 2);
+    if (x < 0 || y < 0 || x > innerWidth || y > innerHeight) return null;
+    const top = document.elementFromPoint(x, y);
+    if (!top || !(top === link || link.contains(top))) return null;
+    return { x, y };
   };
 
   // For the "Copy debug info" button. Every web address is cut down to its host name first.
@@ -149,10 +219,14 @@ function spotlightScript(hostKey, hint) {
   };
 
   note('started, document ' + document.readyState);
-  tick();
-  timer = setInterval(tick, 400);
-  watch = new MutationObserver(() => { if (!off && !backdrop) tick(); });
-  watch.observe(document.documentElement, { childList: true, subtree: true });
+  const boot = () => { // can be started the moment the page is committed, before its root element exists
+    if (!document.documentElement) { setTimeout(boot, 15); return; }
+    tick();
+    timer = setInterval(tick, 400);
+    watch = new MutationObserver(() => { if (!off && !backdrop) tick(); });
+    watch.observe(document.documentElement, { childList: true, subtree: true });
+  };
+  boot();
   setTimeout(() => { if (!off) stop('10 minute limit'); }, 10 * 60 * 1000);
 })();`;
 }

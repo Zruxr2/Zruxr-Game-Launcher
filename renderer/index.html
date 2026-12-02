@@ -461,6 +461,13 @@
               </div>
               <div class="setting-row">
                 <div class="setting-text">
+                  <div class="setting-name">Show the FileKeeper window</div>
+                  <div class="setting-desc">Off: FileKeeper loads quietly in the background and you only see a small progress card. The window pops up only if you are needed. Turn on to always see the page. Needs the simple view above.</div>
+                </div>
+                <label class="switch"><input type="checkbox" id="optShowHost" /><span></span></label>
+              </div>
+              <div class="setting-row">
+                <div class="setting-text">
                   <div class="setting-name">Sounds</div>
                   <div class="setting-desc">A soft sound when a game starts and when a download finishes.</div>
                 </div>
@@ -657,7 +664,7 @@
   <dialog id="newsDialog" class="news-dialog" aria-labelledby="newsTitle">
     <button type="button" class="news-x" id="newsLater2" aria-label="Close">&times;</button>
     <div class="news-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z"/></svg></div>
-    <div class="news-meta"><span class="news-badge">New section</span><span class="news-ver">Zruxr 3.0.0</span></div>
+    <div class="news-meta"><span class="news-badge">New section</span><span class="news-ver">Zruxr 3.0.1</span></div>
     <h2 id="newsTitle">Tools</h2>
     <p id="newsSub">Find many tools &#128521;</p>
     <div class="news-actions">
@@ -872,6 +879,26 @@
     <div id="toolSrcList" class="src-list"></div>
   </dialog>
 
+  <!-- Small progress card shown while FileKeeper works quietly in the background -->
+  <div id="hostPill" class="host-pill" role="status" aria-live="polite" hidden>
+    <div class="hp-ico" aria-hidden="true">
+      <svg viewBox="0 0 48 48" width="48" height="48">
+        <circle class="hp-track" cx="24" cy="24" r="20" />
+        <circle class="hp-arc" cx="24" cy="24" r="20" />
+        <path class="hp-arrow" d="M24 15v15m-7-6l7 7 7-7" />
+        <path class="hp-check" d="M15 25l7 7 12-14" />
+      </svg>
+    </div>
+    <div class="hp-text">
+      <div class="hp-title" id="hostPillTitle">Getting your download</div>
+      <div class="hp-step" id="hostPillStep">Opening FileKeeper…</div>
+      <div class="hp-bar" aria-hidden="true"><span></span></div>
+    </div>
+    <button type="button" class="hp-x" id="hostPillCancel" aria-label="Cancel this download" title="Cancel">
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+  </div>
+
   <!-- A host's page (Gofile, FileKeeper, ...) shown inside the launcher; the page itself is drawn by the app over the body of this card -->
   <div id="hostPanel" class="host-panel" hidden>
     <div class="host-card" role="dialog" aria-modal="true" aria-labelledby="hostTitle">
@@ -896,6 +923,7 @@
          <span class="beta-pill big" title="Downloads are in beta, so things can still go wrong. If a host does not work, try another one.">Beta · may not work</span>
        </div>
       </div>
+      <div class="host-wait" id="hostWait" aria-hidden="true"><i></i><b>Downloading…</b><span>This starts by itself. It can take a few seconds.</span></div>
       <div class="host-loading" aria-hidden="true"><span></span></div>
     </div>
   </div>

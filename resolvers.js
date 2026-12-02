@@ -95,10 +95,10 @@ const HOST_ISSUES = { gofile: "doesn't work well" };
 // button; FileKeeper has a second Download button under the main one, and that is the one to use.
 const POPUP_TIP = "If a popup is blocked, press Download again and wait.";
 const HOST_HINTS = {
-  filekeeper: 'Click the "click here" link ONCE, then wait. The download starts by itself.',
+  filekeeper: 'It starts by itself. If nothing happens, click the "click here" link ONCE, then wait.',
 };
 const HOST_POPUP_TEXT = {
-  filekeeper: 'Popup blocked. That\'s fine: click the "click here" link ONCE, then wait. The download starts by itself.',
+  filekeeper: 'Popup blocked. That\'s fine: it starts by itself. If nothing happens, click the "click here" link ONCE, then wait.',
 };
 const DEFAULT_HINT = "Press Download on the page and wait. " + POPUP_TIP;
 const POPUP_BLOCKED_TEXT = "A popup was blocked. Press Download again and wait.";

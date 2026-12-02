@@ -42,7 +42,7 @@ const UA = 'Zruxr-Launcher';
 
 const id12 = (s) => crypto.createHash('sha1').update(s).digest('hex').slice(0, 12);
 
-function init({ send, dataDir, getDownloadDir, getSimpleHost, getSecretLink, getTool, setDownloadDir, allowPath, addGame, getGame, getWindow, findCover, searchSteam, coverUrlsFor, downloadFirstImage, coversDir, computeTint }) {
+function init({ send, dataDir, getDownloadDir, getSimpleHost, getShowHostWindow, getSecretLink, getTool, setDownloadDir, allowPath, addGame, getGame, getWindow, findCover, searchSteam, coverUrlsFor, downloadFirstImage, coversDir, computeTint }) {
   const sourcesFile = () => path.join(dataDir(), 'sources.json');
   const cacheDir = () => path.join(dataDir(), 'sources-cache');
   const downloadsFile = () => path.join(dataDir(), 'downloads.json');
@@ -230,15 +230,13 @@ function init({ send, dataDir, getDownloadDir, getSimpleHost, getSecretLink, get
     return visibleGames;
   });
 
-  // The allowed hosts changed (Gofile is back, captcha hosts are gone): games that were left out or
-  // kept under the old rules would be wrong until the person refreshed by hand, so read each source
-  // again once, quietly, a moment after start-up.
+  // Read every source again a moment after start-up (quietly, one at a time), so the lists are fresh each
+  // time the launcher opens. A source that can't be reached keeps its old list and just shows the error.
   setTimeout(async () => {
     try {
       const sources = loadSources();
-      const stale = sources.filter((s) => s.rulesV !== RULES_VERSION);
-      if (!stale.length) return;
-      for (const s of stale) await applyScan(s);
+      if (!sources.length) return;
+      for (const s of sources) await applyScan(s);
       saveSources(sources);
       send('sources:changed', true);
     } catch { /* best effort: the person can still press Refresh */ }
@@ -270,6 +268,7 @@ function init({ send, dataDir, getDownloadDir, getSimpleHost, getSecretLink, get
       w.slice(0, 4).join(' '),
       w.slice(0, 3).join(' '),
       w.slice(0, 2).join(' '),
+      w[0] && w[0].length >= 5 ? w[0] : '',
     ].map((v) => v.trim()).filter((v) => v.length >= 3))];
     for (const term of variants) {
       let items = [];
@@ -812,6 +811,7 @@ function init({ send, dataDir, getDownloadDir, getSimpleHost, getSecretLink, get
     if (a.length > 40) a.shift();
     hostLog.set(did, a);
   };
+  const showWinOn = () => { try { return getShowHostWindow ? getShowHostWindow() === true : false; } catch { return false; } };
   const simpleOn = () => { try { return getSimpleHost ? getSimpleHost() !== false : true; } catch { return true; } };
   const hostKeyOf = (u) => { const p = hostOf(u).split('.'); return p.length > 1 ? p[p.length - 2] : p[0]; };
   let resizeHooked = false;
@@ -872,6 +872,58 @@ function init({ send, dataDir, getDownloadDir, getSimpleHost, getSecretLink, get
     });
   }
 
+  // ---- quiet mode: FileKeeper loads in the background (kept "on screen" far off to the left so Chromium doesn't slow
+  // it down) and the launcher shows a small progress card. The window comes to the front only if the person is needed.
+  const hiddenJobs = new Map(); // download id -> { t0, step, timer, revealed }
+  // The page keeps a normal size, but only its top-left pixel pokes into the window's bottom-right corner. Completely outside
+  // the window, Chromium decides nobody can see the page and pauses it (the countdown stalls); one pixel inside, it keeps running.
+  const hiddenBounds = () => { const win = mainWin(); const [w, h] = win ? win.getContentSize() : [1200, 800]; return { x: Math.max(0, w - 1), y: Math.max(0, h - 1), width: 1000, height: 700 }; };
+  let hiddenResizeHooked = false;
+  const replaceHidden = () => { for (const [did, job] of hiddenJobs) { const v = hostViews.get(did); if (v && !job.revealed) { try { v.setBounds(hiddenBounds()); } catch {} } } };
+  const tellWait = (d, step) => send('hostview:wait', { id: d.id, title: d.title, step, host: 'FileKeeper' });
+
+  function startHidden(d, view) {
+    const win = mainWin();
+    if (!win) throw new Error('The launcher window is not available.');
+    const wc = view.webContents;
+    try { wc.setBackgroundThrottling(false); wc.setAudioMuted(true); } catch {}
+    win.contentView.addChildView(view);
+    view.setBounds(hiddenBounds());
+    if (!hiddenResizeHooked) { hiddenResizeHooked = true; win.on('resize', replaceHidden); }
+    const job = { t0: Date.now(), step: 'open', timer: null, revealed: false };
+    hiddenJobs.set(d.id, job);
+    logHost(d.id, 'quiet mode: the page loads in the background');
+    tellWait(d, 'open');
+    job.timer = setInterval(async () => {
+      if (wc.isDestroyed()) { endHidden(d.id, 'closed'); return; }
+      let st = null;
+      try { st = await wc.executeJavaScript('window.__zrState ? window.__zrState() : null', true); } catch { /* page is changing */ }
+      if (!hiddenJobs.has(d.id) || job.revealed) return;
+      if (st && st.seen && job.step !== 'click') { job.step = 'click'; tellWait(d, 'click'); }
+      if ((st && (st.fallback || st.off)) || Date.now() - job.t0 > 40000) revealHost(d, 'it needs you');
+    }, 500);
+  }
+
+  function endHidden(did, reason) {
+    const job = hiddenJobs.get(did);
+    if (!job) return;
+    clearInterval(job.timer);
+    hiddenJobs.delete(did);
+    send('hostview:waitEnd', { id: did, reason });
+  }
+
+  function revealHost(d, why) {
+    const job = hiddenJobs.get(d.id);
+    const view = hostViews.get(d.id);
+    if (!job || job.revealed || !view) return;
+    job.revealed = true;
+    clearInterval(job.timer);
+    logHost(d.id, `bringing the window to the front (${why})`);
+    try { view.webContents.executeJavaScript('window.__zrReveal && window.__zrReveal()', true).catch(() => {}); } catch {}
+    send('hostview:waitEnd', { id: d.id, reason: 'reveal' });
+    showHostView(d);
+  }
+
   function showHostView(d) {
     const win = mainWin();
     if (!win) throw new Error('The launcher window is not available.');
@@ -886,6 +938,7 @@ function init({ send, dataDir, getDownloadDir, getSimpleHost, getSecretLink, get
 
   // Take the page off the screen without losing it (the download may be about to start).
   function hideHostView(did) {
+    endHidden(did, 'closed');
     const win = mainWin();
     const view = hostViews.get(did);
     if (win && view) { try { win.contentView.removeChildView(view); } catch {} }
@@ -953,6 +1006,27 @@ function init({ send, dataDir, getDownloadDir, getSimpleHost, getSecretLink, get
     // It does NOT depend on the download's status, and it is started from several moments (page text ready, page loaded,
     // in-page changes) plus a short repeat check after every navigation, because any single moment can be missed.
     // The script ignores repeats, so extra tries are harmless.
+    // Automatic click: the page script says where the "click here" link is, and the launcher presses it with a real
+    // mouse click (two tries at most). If that doesn't start a download, the script gives the link back to the person.
+    let clicker = null, clicks = 0, lastClick = 0;
+    const startClicker = () => {
+      if (clicker) return;
+      clicker = setInterval(async () => {
+        if (wc.isDestroyed()) { clearInterval(clicker); return; }
+        if (clicks >= 2 || Date.now() - lastClick < 6000) return;
+        try {
+          const pt = await wc.executeJavaScript('window.__zrClickPoint ? window.__zrClickPoint() : null', true);
+          if (!pt || !Number.isFinite(pt.x) || !Number.isFinite(pt.y)) return;
+          const x = Math.round(pt.x), y = Math.round(pt.y);
+          wc.sendInputEvent({ type: 'mouseMove', x, y });
+          wc.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 });
+          wc.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 });
+          clicks++; lastClick = Date.now();
+          logHost(d.id, `auto-clicked the link (try ${clicks})`);
+        } catch { /* page changed under us: try again on the next beat */ }
+      }, 400);
+    };
+    wc.once('destroyed', () => clearInterval(clicker));
     let simpleLogged = 0;
     const simpleNote = (msg) => { if (simpleLogged++ < 6) logHost(d.id, `simple view: ${msg}`); };
     const inject = (why) => {
@@ -962,8 +1036,8 @@ function init({ send, dataDir, getDownloadDir, getSimpleHost, getSecretLink, get
       const isFk = hostKeyOf(url) === 'filekeeper';
       const on = simpleOn() && isFk;
       if (!on) { if (why === 'dom-ready') simpleNote(isFk ? 'turned off in settings' : 'not used (not a FileKeeper page)'); return; }
-      wc.executeJavaScript(spotlightScript('filekeeper', hostHint(url)), true)
-        .then(() => simpleNote(`started (${why})`))
+      wc.executeJavaScript(spotlightScript('filekeeper', hostHint(url), { auto: true, hidden: !!(hiddenJobs.get(d.id) && !hiddenJobs.get(d.id).revealed) }), true)
+        .then(() => { simpleNote(`started (${why})`); startClicker(); })
         .catch((err) => simpleNote(`could not start (${why}): ${String(err && err.message).slice(0, 80)}`));
     };
     let poll = null;
@@ -981,7 +1055,21 @@ function init({ send, dataDir, getDownloadDir, getSimpleHost, getSecretLink, get
     wc.on('did-stop-loading', () => inject('stopped loading'));
     wc.on('did-navigate-in-page', () => inject('in-page change'));
     startPoll();
-    wc.on('did-navigate', (_e, url) => { logHost(d.id, `went to: ${url}`); hostStatus(d, ''); });
+    // Hide FileKeeper's own page from the very first moment (the page's body is made see-through, our plain screen is
+    // not part of the body), so the person never sees the site while it counts down. The page script shows it again
+    // when it gives up, and this timer does so after 8 seconds no matter what, so a failed script can't leave it blank.
+    // The page script (which draws the "Downloading" screen) is started right when the page is committed, and this style
+    // hides the host's own page in the meantime.
+    const HIDE_CSS = 'html:not([data-zr-show]) body { opacity: 0 !important; } html:not([data-zr-show]) { background: #0b0b0d !important; }';
+    wc.on('did-navigate', (_e, url) => {
+      logHost(d.id, `went to: ${url}`);
+      hostStatus(d, '');
+      if (simpleOn() && hostKeyOf(url) === 'filekeeper') {
+        wc.insertCSS(HIDE_CSS).catch(() => {});
+        inject('page committed');
+        setTimeout(() => { if (!wc.isDestroyed()) wc.executeJavaScript("document.documentElement.setAttribute('data-zr-show','1')", true).catch(() => {}); }, 8000);
+      }
+    });
     wc.on('console-message', (...args) => {
       const ev = args[0] && typeof args[0].message === 'string' ? args[0] : { level: args[1], message: args[2] };
       if (ev.level === 'error' || ev.level === 3 || ev.level === 'warning' || ev.level === 2) logHost(d.id, `page console: ${String(ev.message).slice(0, 160)}`);
@@ -991,6 +1079,8 @@ function init({ send, dataDir, getDownloadDir, getSimpleHost, getSecretLink, get
     wc.on('did-fail-load', (_e, code, desc, failedUrl, isMainFrame) => {
       logHost(d.id, `load failed (${isMainFrame ? 'page' : 'part'}) ${code} ${desc}: ${failedUrl}`);
       if (!isMainFrame || code === -3) return; // -3: a redirect cancelled the first load; not an error
+      { const j = hiddenJobs.get(d.id); if (j && !j.revealed) revealHost(d, 'the page did not load'); }
+      wc.executeJavaScript("document.getElementById('zr-backdrop')&&document.getElementById('zr-backdrop').remove()", true).catch(() => {});
       note(`The page did not load (${desc || 'no connection'}). Try another host above, or open it in your browser.`);
     });
     return view;
@@ -999,13 +1089,16 @@ function init({ send, dataDir, getDownloadDir, getSimpleHost, getSecretLink, get
   // Show (or create and show) the page for a waiting download.
   function openHost(d) {
     let view = hostViews.get(d.id);
+    const links = hostLinks(d);
+    const link = links[d.linkIndex || 0] || links[0];
     if (!view || view.webContents.isDestroyed()) {
-      const links = hostLinks(d);
-      const link = links[d.linkIndex || 0] || links[0];
       if (!link) throw new Error('None of this download\'s hosts are supported any more. Remove it and pick the game again.');
       view = createHostView(d);
       view.webContents.loadURL(link).catch(() => {}); // failures are reported by did-fail-load
     }
+    const job = hiddenJobs.get(d.id);
+    if (job && !job.revealed) { tellWait(d, job.step); return; } // already working quietly in the background
+    if (!job && link && simpleOn() && !showWinOn() && hostKeyOf(link) === 'filekeeper') { startHidden(d, view); return; }
     showHostView(d);
   }
 
@@ -1037,6 +1130,7 @@ function init({ send, dataDir, getDownloadDir, getSimpleHost, getSecretLink, get
     d.status = 'downloading';
     d.note = '';
     d.error = '';
+    endHidden(d.id, 'started');
     hideHostView(d.id); // the panel goes away; the page is kept until the file is finished
     persist();
     push(true);
