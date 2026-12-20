@@ -72,7 +72,7 @@ test('describeHosts: names, direct/browser, how-to hints, numbering of repeats',
   assert.equal(hosts[0].hint, '');
   assert.match(hosts[1].hint, /Press Download on the page and wait/);
   assert.match(hosts[1].hint, /popup is blocked, press Download again/);
-  assert.match(hosts[3].hint, /"click here" link ONCE, then wait/);
+  assert.match(hosts[3].hint, /click the "click here" link ONCE, then wait/);
   assert.match(r.popupText("https://filekeeper.net/x"), /"click here" link ONCE/);
   assert.match(r.popupText('https://gofile.io/d/1'), /press Download again/i);
 });
@@ -81,4 +81,15 @@ test('onlyDownloadable attaches the same host list the dialog shows', () => {
   const [g] = r.onlyDownloadable([{ title: 'A', url: 'https://filekeeper.net/a', alts: ['https://gofile.io/d/q'] }]);
   assert.deepEqual(g.hosts.map((h) => h.label), ['Gofile', 'FileKeeper']);
   assert.equal(g.hosts.length, 1 + g.alts.length);
+});
+
+test('only Pixeldrain and FileKeeper are handled inside Zruxr; other hosts go to the browser', () => {
+  const { isExternalHost, canDownload } = require('../resolvers');
+  assert.equal(isExternalHost('https://filekeeper.net/f/abc'), false);
+  assert.equal(canDownload('https://pixeldrain.com/u/abc'), true);
+  assert.equal(isExternalHost('https://pixeldrain.com/u/abc'), false);
+  assert.equal(isExternalHost('https://gofile.io/d/abc'), true);
+  assert.equal(isExternalHost('https://www.mediafire.com/file/abc'), true);
+  assert.equal(isExternalHost('https://fuckingfast.co/abc'), true);
+  assert.equal(isExternalHost('http://gofile.io/d/abc'), false); // http is never used
 });

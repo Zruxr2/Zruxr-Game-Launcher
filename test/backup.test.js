@@ -4,7 +4,7 @@ const assert = require('node:assert');
 const b = require('../backup');
 
 test('a backup can be built and read back', () => {
-  const data = b.build({ games: [{ id: 'a', name: 'Game A', path: 'C:/a.exe', favorite: true, playTimeSeconds: 120, cover: 'x.jpg', sessions: [{ at: '2026-01-02T10:00:00Z', seconds: 60 }] }], settings: { theme: 'dark', collections: [{ id: 'c1', name: 'Co-op', games: ['a'] }], token: 'secret' }, version: '3.0.0' });
+  const data = b.build({ games: [{ id: 'a', name: 'Game A', path: 'C:/a.exe', favorite: true, playTimeSeconds: 120, cover: 'x.jpg', sessions: [{ at: '2026-01-02T10:00:00Z', seconds: 60 }] }], settings: { theme: 'dark', collections: [{ id: 'c1', name: 'Co-op', games: ['a'] }], token: 'secret' }, version: '3.0.1' });
   assert.equal(data.settings.token, undefined);
   assert.equal(data.games[0].cover, undefined);
   const back = b.parse(JSON.stringify(data));

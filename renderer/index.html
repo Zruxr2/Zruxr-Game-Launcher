@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-ui="console">
 <head>
   <meta charset="UTF-8" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' cover: file: data:; media-src 'self' https://*.steamstatic.com; style-src 'self'; font-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; connect-src 'none'" />
@@ -7,6 +7,7 @@
   <title>Zruxr</title>
   <link rel="stylesheet" href="styles.css" />
   <link rel="stylesheet" href="design.css" />
+  <link rel="stylesheet" href="console.css" />
 </head>
 <body>
   <div id="splash" class="splash">
@@ -19,8 +20,7 @@
         <circle class="orbit-arc" cx="100" cy="100" r="94" pathLength="100" />
       </svg>
       <svg class="splash-logo" viewBox="124 140 282 244" aria-hidden="true">
-        <path class="logo-draw" pathLength="1" d="M133 150H383V207L222 305H383V362H133V305L294 207H133Z" />
-        <circle class="logo-dot" cx="369" cy="348" r="30" />
+        <path class="logo-draw" pathLength="1" d="M133 154H383V199L247 313H383V358H133V313L269 199H133Z" />
       </svg>
     </div>
     <div class="splash-mark" role="img" aria-label="Zruxr"><span style="--n:0">Z</span><span style="--n:1">R</span><span style="--n:2">U</span><span style="--n:3">X</span><span style="--n:4">R</span></div>
@@ -33,17 +33,16 @@
   </div>
 
   <div class="app">
+    <div class="drag-strip" aria-hidden="true"></div>
     <header class="titlebar">
-      <span class="logo rise" data-rise="0" aria-label="Zruxr"><svg class="logo-mark" viewBox="124 140 282 244" aria-hidden="true"><path fill="currentColor" d="M133 150H383V207L222 305H383V362H133V305L294 207H133Z"/><circle cx="369" cy="348" r="30" fill="#a3a3a3"/></svg><span class="logo-text">Zruxr</span></span>
+      <span class="logo rise" data-rise="0" aria-label="Zruxr"><svg class="logo-mark" viewBox="124 140 282 244" aria-hidden="true"><path fill="currentColor" d="M133 154H383V199L247 313H383V358H133V313L269 199H133Z"/></svg><span class="logo-text">Zruxr</span></span>
 
       <nav class="tabs rise" data-rise="1" id="tabs" role="tablist" aria-label="Sections">
         <button class="tab active" role="tab" aria-selected="true" data-tab="library">Library</button>
         <button class="tab" id="dlTab" role="tab" aria-selected="false" data-tab="downloads" hidden>Downloads<span class="tab-count" id="dlCount" hidden></span></button>
-        <button class="tab" id="toolsTab" role="tab" aria-selected="false" data-tab="tools">Tools<span class="tab-new" id="toolsNew">New</span></button>
         <button class="tab" role="tab" aria-selected="false" data-tab="favorites">Favorites<span class="tab-count" id="favCount" hidden></span></button>
         <button class="tab" role="tab" aria-selected="false" data-tab="stats">Stats</button>
         <button class="tab" role="tab" aria-selected="false" data-tab="friends">Friends<span class="tab-count" id="friendsCount" hidden></span></button>
-        <button class="tab tab-secret" role="tab" aria-selected="false" data-tab="secret"><span>Secret</span></button>
         <button class="tab" role="tab" aria-selected="false" data-tab="settings">Settings</button>
         <span class="tab-ink" id="tabInk"></span>
       </nav>
@@ -59,9 +58,16 @@
       <!-- ================= Library / Favorites ================= -->
       <div id="pageGames" class="page">
         <section class="hero stage" id="heroStage">
+          <div class="hero-bg" id="heroBg" aria-hidden="true"><div class="hero-artbg" id="heroArtBg"></div><span class="hero-letter" id="heroLetter"></span></div>
           <div class="stage-glow" aria-hidden="true"><i></i><i></i><i></i></div>
           <div class="stage-float" id="heroFloat" aria-hidden="true"></div>
+          <div class="hero-art cover" id="heroArt" aria-hidden="true" hidden></div>
           <div class="stage-center">
+            <div class="hero-game" id="heroGame" hidden>
+              <div class="hg-eyebrow" id="heroGameEyebrow">Continue playing</div>
+              <div class="hg-title" id="heroGameTitle"></div>
+              <div class="hg-meta" id="heroGameMeta"></div>
+            </div>
             <div class="stage-pill rise" data-rise="1"><span class="live-dot" aria-hidden="true"></span><span id="heroPillText">Your library</span></div>
             <div class="hero-text rise" data-rise="1">
               <h1 id="greeting">Hello.</h1>
@@ -69,6 +75,8 @@
             </div>
             <div class="stage-cta rise" data-rise="2">
               <button type="button" id="heroPlay" class="btn primary lg" hidden></button>
+              <button type="button" id="heroEdit" class="btn lg hero-secondary" hidden>Edit game</button>
+              <button type="button" id="heroRandom" class="btn lg hero-secondary" hidden title="Pick a game for me">Pick for me</button>
             </div>
           <div class="hero-tools rise" data-rise="2">
             <label class="search" for="search">
@@ -84,6 +92,11 @@
                 <option value="added">Recently added</option>
                 <option value="size">Biggest first</option>
               </select>
+            </div>
+            <div class="view-switch" id="viewSwitch" role="group" aria-label="Library view">
+              <button type="button" data-view="grid" title="Grid" aria-label="Grid view"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><rect x="4" y="4" width="6.5" height="6.5" rx="1.6"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.6"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.6"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.6"/></svg></button>
+              <button type="button" data-view="list" title="List" aria-label="List view"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M9 6.5h11M9 12h11M9 17.5h11"/><circle cx="4.8" cy="6.5" r=".9"/><circle cx="4.8" cy="12" r=".9"/><circle cx="4.8" cy="17.5" r=".9"/></svg></button>
+              <button type="button" data-view="compact" title="Compact" aria-label="Compact view"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><rect x="3.5" y="4" width="4.2" height="4.2" rx="1"/><rect x="9.9" y="4" width="4.2" height="4.2" rx="1"/><rect x="16.3" y="4" width="4.2" height="4.2" rx="1"/><rect x="3.5" y="9.9" width="4.2" height="4.2" rx="1"/><rect x="9.9" y="9.9" width="4.2" height="4.2" rx="1"/><rect x="16.3" y="9.9" width="4.2" height="4.2" rx="1"/><rect x="3.5" y="15.8" width="4.2" height="4.2" rx="1"/><rect x="9.9" y="15.8" width="4.2" height="4.2" rx="1"/><rect x="16.3" y="15.8" width="4.2" height="4.2" rx="1"/></svg></button>
             </div>
             <button id="dlShowBtn" class="btn" hidden>Downloads</button>
             <button id="scanBtn" class="btn" title="Find games installed on this PC">Scan PC</button>
@@ -332,50 +345,6 @@
       </div>
 
       <!-- ================= Settings ================= -->
-      <div id="pageTools" class="page" hidden>
-        <section class="page-head">
-          <h1>Tools</h1>
-          <p class="stats" id="toolsSub">Coming soon</p>
-        </section>
-        <div class="tool-warn" role="note"><b>Be careful.</b> Most of these files are torrent files (.torrent), not the programs themselves. Only download what you trust, scan everything before you open it, and keep your antivirus on.</div>
-        <div class="tool-actions"><button type="button" class="btn" id="toolSrcOpen">Add source</button></div>
-        <div class="tool-bar" id="toolBar" hidden><input type="search" id="toolSearch" placeholder="Search tools" aria-label="Search tools" /></div>
-        <div class="tool-chips" id="toolChips" role="tablist" aria-label="Tool categories" hidden></div>
-        <div class="tool-grid" id="toolGrid"></div>
-        <div class="tool-empty" id="toolEmpty" hidden>
-          <h3>Coming soon</h3>
-          <p>Handy tools for your games are on the way.</p>
-        </div>
-      </div>
-
-      <div id="pageSecret" class="page" hidden>
-        <div class="secret-wrap">
-          <div class="legend" id="legendCard">
-            <div class="legend-inner">
-              <span class="legend-tag">Legendary</span>
-              <h2 class="legend-title" id="secretTitle">Secret download</h2>
-              <p class="legend-sub" id="secretSub">You found it. This one is only for people who know the code.</p>
-              <button type="button" id="secretGo" class="legend-btn"><span>Download</span></button>
-              <p class="legend-note" id="secretNote" hidden></p>
-            </div>
-          </div>
-        <section class="page-head repo-head" id="repoHead" hidden>
-            <span class="repo-tag">Unlocked</span>
-            <h1>Secret</h1>
-            <p class="stats" id="repoSub"></p>
-          </section>
-          <div class="repo-grid" id="repoGrid" hidden></div>
-          <div class="soon" id="soonBox" aria-label="Coming soon">
-            <h3 class="soon-h">Coming in future versions</h3>
-            <div class="soon-grid">
-              <div class="soon-card"><span class="soon-lock" aria-hidden="true">&#128274;</span><b>Secret II</b><span>Coming soon</span></div>
-              <div class="soon-card"><span class="soon-lock" aria-hidden="true">&#128274;</span><b>Secret III</b><span>Coming soon</span></div>
-              <div class="soon-card"><span class="soon-lock" aria-hidden="true">&#128274;</span><b>Secret IV</b><span>Coming soon</span></div>
-            </div>
-          </div>
-        </div>
-      </div>
-
       <div id="pageSettings" class="page" hidden>
         <section class="page-head">
           <h1>Settings</h1>
@@ -398,6 +367,25 @@
                   <button type="button" class="theme-swatch" data-theme="crimson" aria-label="Crimson" title="Crimson"><i></i><span>Crimson</span></button>
                   <button type="button" class="theme-swatch" data-theme="forest" aria-label="Forest" title="Forest"><i></i><span>Forest</span></button>
                   <button type="button" class="theme-swatch" data-theme="light" aria-label="Light" title="Light"><i></i><span>Light</span></button>
+                  <button type="button" class="theme-swatch" data-theme="ember" aria-label="Ember" title="Ember"><i></i><span>Ember</span></button>
+                  <button type="button" class="theme-swatch" data-theme="ocean" aria-label="Ocean" title="Ocean"><i></i><span>Ocean</span></button>
+                  <button type="button" class="theme-swatch" data-theme="rose" aria-label="Rose" title="Rose"><i></i><span>Rose</span></button>
+                  <button type="button" class="theme-swatch" data-theme="volt" aria-label="Volt" title="Volt"><i></i><span>Volt</span></button>
+                  <button type="button" class="theme-swatch" data-theme="nord" aria-label="Nord" title="Nord"><i></i><span>Nord</span></button>
+                  <button type="button" class="theme-swatch" data-theme="sand" aria-label="Sand" title="Sand"><i></i><span>Sand</span></button>
+                  <button type="button" class="theme-swatch" data-theme="custom" aria-label="Custom" title="Make your own"><i></i><span>Custom</span></button>
+                </div>
+              </div>
+              <div class="setting-row" id="customRow" hidden>
+                <div class="setting-text">
+                  <div class="setting-name">Your colours</div>
+                  <div class="setting-desc">Pick three colours. Zruxr works out the rest.</div>
+                </div>
+                <div class="custom-pick">
+                  <label><input type="color" id="cuBg" value="#0e0e12" /><span>Background</span></label>
+                  <label><input type="color" id="cuText" value="#eeeef2" /><span>Text</span></label>
+                  <label><input type="color" id="cuAccent" value="#7c9cff" /><span>Accent</span></label>
+                  <button type="button" class="btn ghost" id="cuReset">Reset</button>
                 </div>
               </div>
               <div class="setting-row">
@@ -475,6 +463,23 @@
               </div>
               <div class="setting-row">
                 <div class="setting-text">
+                  <div class="setting-name">Big Picture mode</div>
+                  <div class="setting-desc">Full screen with a bigger layout. A controller can move around: D-pad or stick to move, A to select, B to go back, LB and RB to switch pages. F11 turns it on and off.</div>
+                </div>
+                <label class="switch"><input type="checkbox" id="optBig" /><span></span></label>
+              </div>
+              <div class="setting-row">
+                <div class="setting-text">
+                  <div class="setting-name">Copy save backups to</div>
+                  <div class="setting-desc" id="backupCopyDesc">Also put a copy of each save backup in a folder, such as OneDrive or Dropbox, so your saves are safe on another disk.</div>
+                </div>
+                <div class="debrid-pick">
+                  <button type="button" class="btn" id="backupCopyPick">Choose folder</button>
+                  <button type="button" class="btn ghost" id="backupCopyClear" hidden>Stop</button>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-text">
                   <div class="setting-name">Blur 18+ covers</div>
                   <div class="setting-desc">Covers of adult games are blurred in your library and in Downloads until you choose to show them.</div>
                 </div>
@@ -548,6 +553,37 @@
               </div>
               <div class="setting-row">
                 <div class="setting-text">
+                  <div class="setting-name">Downloads at once</div>
+                  <div class="setting-desc">How many games download at the same time. The rest wait in line.</div>
+                </div>
+                <div class="select-wrap"><select id="optDlParallel" aria-label="Downloads at once">
+                  <option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option>
+                </select></div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-text">
+                  <div class="setting-name">Accent colour</div>
+                  <div class="setting-desc">The colour of buttons and highlights. Reset goes back to the theme's own colour.</div>
+                </div>
+                <div class="accent-pick">
+                  <input type="color" id="optAccent" value="#f0f0f0" aria-label="Accent colour" />
+                  <button type="button" class="btn ghost" id="optAccentReset">Reset</button>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-text">
+                  <div class="setting-name">Debrid account</div>
+                  <div class="setting-desc" id="debridDesc">Real-Debrid, AllDebrid or TorBox. Hosts that normally open in your browser then download inside Zruxr. The token is kept encrypted on this PC.</div>
+                </div>
+                <div class="debrid-pick" id="debridForm">
+                  <div class="select-wrap"><select id="debridProvider" aria-label="Service"></select></div>
+                  <input type="password" id="debridToken" placeholder="API token" autocomplete="off" spellcheck="false" aria-label="API token" />
+                  <button type="button" class="btn" id="debridConnect">Connect</button>
+                </div>
+                <button type="button" class="btn ghost" id="debridDisconnect" hidden>Disconnect</button>
+              </div>
+              <div class="setting-row">
+                <div class="setting-text">
                   <div class="setting-name">Updates</div>
                   <div class="setting-desc" id="updateDesc">&hellip;</div>
                 </div>
@@ -576,7 +612,7 @@
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
       </button>
               <div id="authView">
-                <div class="gate-logo"><svg class="" viewBox="124 140 282 244" aria-hidden="true"><path fill="currentColor" d="M133 150H383V207L222 305H383V362H133V305L294 207H133Z"/><circle cx="369" cy="348" r="30" fill="#a3a3a3"/></svg><span>Zruxr</span></div>
+                <div class="gate-logo"><svg class="" viewBox="124 140 282 244" aria-hidden="true"><path fill="currentColor" d="M133 154H383V199L247 313H383V358H133V313L269 199H133Z"/></svg><span>Zruxr</span></div>
                 <div class="pop-head">
                   <div class="pop-avatar">
                     <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.6"/><path d="M4.5 20c.9-3.6 3.7-5.4 7.5-5.4s6.6 1.8 7.5 5.4"/></svg>
@@ -613,6 +649,24 @@
               </div>
     </div>
   </div>
+
+  <!-- A new version was found: big, loud and hard to miss -->
+  <dialog id="updDialog" class="upd-dialog" aria-labelledby="updHead">
+    <div class="upd-tape" aria-hidden="true"><div id="updTape"></div></div>
+    <div class="upd-body">
+      <p class="upd-kicker" id="updKicker">New version found</p>
+      <h2 id="updHead" class="upd-ver" aria-label="Zruxr"><span id="updDigits"></span></h2>
+      <p class="upd-line" id="updLine">Zruxr just got an update.</p>
+      <ul class="upd-list" id="updList" hidden></ul>
+      <div class="upd-meter" id="updMeter"><i id="updFill"></i></div>
+      <p class="upd-status" id="updStatus" role="status"></p>
+      <div class="upd-actions">
+        <button type="button" class="upd-go" id="updGo" hidden>Restart &amp; update</button>
+        <button type="button" class="upd-later" id="updLater">Later</button>
+        <button type="button" class="upd-go" id="updDone" hidden>Let&rsquo;s go</button>
+      </div>
+    </div>
+  </dialog>
 
   <div id="updateBar" class="update-bar" role="status" hidden>
     <span id="updateText"></span>
@@ -661,40 +715,8 @@
     </div>
   </dialog>
 
-  <dialog id="newsDialog" class="news-dialog" aria-labelledby="newsTitle">
-    <button type="button" class="news-x" id="newsLater2" aria-label="Close">&times;</button>
-    <div class="news-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z"/></svg></div>
-    <div class="news-meta"><span class="news-badge">New section</span><span class="news-ver">Zruxr 3.0.1</span></div>
-    <h2 id="newsTitle">Tools</h2>
-    <p id="newsSub">Find many tools &#128521;</p>
-    <div class="news-actions">
-      <button type="button" class="btn primary" id="newsGo" autofocus>Take me there</button>
-      <button type="button" class="btn" id="newsLater">Maybe later</button>
-    </div>
-  </dialog>
 
-  <dialog id="whereDialog" class="secret-dialog">
-    <h2>Where should it save?</h2>
-    <p>We suggest your <strong>Downloads</strong> folder. It is easy to find, and you can move the file later.</p>
-    <div class="save-actions">
-      <button type="button" class="btn primary" id="whereDownloads">Save to my Downloads folder</button>
-      <button type="button" class="btn" id="whereChoose">Choose another folder…</button>
-      <button type="button" class="link" id="whereCancel">Cancel</button>
-    </div>
-  </dialog>
 
-  <dialog id="secretDialog" class="secret-dialog">
-    <form method="dialog" id="secretForm" autocomplete="off">
-      <h2>Secret</h2>
-      <p>Enter the code to open this section.</p>
-      <input id="secretCode" type="password" spellcheck="false" autocomplete="off" maxlength="40" aria-label="Code" placeholder="Code">
-      <p class="secret-err" id="secretErr" hidden></p>
-      <div class="secret-actions">
-        <button type="button" class="btn" id="secretCancel">Cancel</button>
-        <button type="submit" class="btn primary" id="secretOk">Unlock</button>
-      </div>
-    </form>
-  </dialog>
 
   <dialog id="profileDialog" class="profile-dialog">
     <button type="button" id="profileClose" class="card-close" aria-label="Close">
@@ -767,6 +789,49 @@
         </div>
       </div>
 
+      <div id="optSection" hidden>
+        <label for="fArgs">Launch options</label>
+        <input type="text" id="fArgs" maxlength="400" placeholder="For example  -windowed -nointro" spellcheck="false" autocomplete="off" />
+        <p class="field-note">Extra options passed to the game when it starts. Leave empty for none.</p>
+
+        <label for="fAddMin">Add play time</label>
+        <div class="row">
+          <input type="number" id="fAddMin" min="0" max="6000" step="1" placeholder="Minutes" />
+          <button type="button" id="makeShortcut" class="btn">Desktop shortcut</button>
+        </div>
+        <p class="field-note">Played it somewhere else? Add the minutes here. Time can only be added, not removed. The shortcut starts the game through Zruxr, so its time still counts.</p>
+
+        <label>Save backup</label>
+        <div class="row">
+          <input type="text" id="saveDirText" readonly placeholder="No save folder chosen" />
+          <button type="button" id="savePick" class="btn">Choose</button>
+        </div>
+        <div class="row save-actions" id="saveActions" hidden>
+          <button type="button" id="saveNow" class="btn">Back up now</button>
+          <button type="button" id="saveForget" class="btn ghost">Stop backing up</button>
+        </div>
+        <ul id="saveList" class="save-list" hidden></ul>
+        <p class="field-note">Pick the folder where the game keeps its saves. Zruxr zips it after every play session and keeps the last 5. Restoring first saves what is there now, so you can undo it.</p>
+
+        <label for="fNotes">Notes</label>
+        <textarea id="fNotes" maxlength="600" rows="3" placeholder="Needs a patch, 4 players, run as admin ..." spellcheck="false"></textarea>
+
+        <label>Screenshots folder</label>
+        <div class="row">
+          <input type="text" id="shotsText" readonly placeholder="No folder chosen" />
+          <button type="button" id="shotsPick" class="btn">Choose</button>
+          <button type="button" id="shotsOpen" class="btn" hidden>Open</button>
+        </div>
+        <p class="field-note">Where the game saves its screenshots. Open jumps straight to them.</p>
+
+        <label>Game files</label>
+        <div class="row">
+          <button type="button" id="filesCheck" class="btn">Check files</button>
+          <button type="button" id="filesMove" class="btn">Move game&hellip;</button>
+        </div>
+        <p class="field-note" id="filesNote">Check files remembers every file the first time and compares later, so a missing or changed file shows up. Move game works for games Zruxr installed.</p>
+      </div>
+
       <div class="actions">
         <button type="button" id="cancelBtn" class="btn ghost">Cancel</button>
         <button type="submit" id="saveBtn" class="btn primary">Save</button>
@@ -818,14 +883,6 @@
     <div class="help-actions"><button type="button" class="btn danger" id="collDelete" hidden>Delete collection</button><button type="button" class="btn" id="collCancel">Cancel</button></div>
   </dialog>
 
-  <!-- What's new after an update -->
-  <dialog id="whatsDialog" class="news-dialog" aria-labelledby="whatsTitle">
-    <div class="news-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.4 5.4L20 9l-4.2 3.8L17 18.5 12 15.600 7 18.500l1.200-5.700L4 9l5.600-.6z"/></svg></div>
-    <div class="news-meta"><span class="news-badge">Updated</span><span class="news-ver" id="whatsVer"></span></div>
-    <h2 id="whatsTitle">What&rsquo;s new</h2>
-    <ul class="whats-list" id="whatsList"></ul>
-    <div class="news-actions"><button type="button" class="btn primary" id="whatsOk">Got it</button></div>
-  </dialog>
 
   <dialog id="helpDialog" class="source-dialog help-dialog" aria-labelledby="helpTitle">
     <button type="button" id="helpClose" class="card-close" aria-label="Close">
@@ -864,20 +921,6 @@
     <div id="srcList" class="src-list"></div>
   </dialog>
 
-  <dialog id="toolSrcDialog" class="source-dialog">
-    <button type="button" id="toolSrcClose" class="card-close" aria-label="Close">
-      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
-    </button>
-    <h2>Add a tools source</h2>
-    <p class="scan-lead">Paste a link to a tools list. A Pastebin, GitHub or gist link works: Zruxr turns it into the plain-text address for you.</p>
-    <form id="toolSrcForm" class="src-form" novalidate>
-      <input type="text" id="toolSrcUrl" placeholder="https://pastebin.com/..." autocomplete="off" spellcheck="false" />
-      <button type="submit" id="toolSrcAdd" class="btn primary">Add</button>
-    </form>
-    <p class="src-msg" id="toolSrcMsg" hidden></p>
-    <p class="field-note">The list is JSON: <code>[{"name": "Tool", "url": "https://...", "description": "What it does"}]</code>. Optional: category, size, version. Only add sources you trust.</p>
-    <div id="toolSrcList" class="src-list"></div>
-  </dialog>
 
   <!-- Small progress card shown while FileKeeper works quietly in the background -->
   <div id="hostPill" class="host-pill" role="status" aria-live="polite" hidden>
@@ -927,6 +970,28 @@
       <div class="host-loading" aria-hidden="true"><span></span></div>
     </div>
   </div>
+
+  <!-- Hosts with bot protection can't run inside Zruxr: send the person to their own browser -->
+  <dialog id="extDialog" class="save-dialog ext-dialog" aria-labelledby="extHead">
+    <h2 id="extHead">Opening in your browser</h2>
+    <p class="scan-lead" id="extTitle"></p>
+    <p class="ext-lead"><b id="extHost">This host</b> has bot protection, so it can't download inside Zruxr. You need to be sent to an external browser window, and the download happens there.</p>
+    <ol class="ext-steps">
+      <li>Press <b>Open in browser</b>.</li>
+      <li>Download the file on that page.</li>
+      <li>Come back here. Zruxr spots the finished file in your Downloads folder and offers it. Press <b>Use this file</b> and it unpacks it and adds the game. If it doesn't show up, press <b>I downloaded it</b> and pick the file yourself.</li>
+    </ol>
+    <p class="ext-waiting" id="extWaiting" role="status" hidden><i aria-hidden="true"></i>Waiting for your download. When it finishes in your Downloads folder, Zruxr offers the file here.</p>
+    <div class="ext-found" id="extFound" role="status" hidden>
+      <div class="ef-text"><b id="extFoundName"></b><span id="extFoundSize"></span></div>
+      <button type="button" class="btn primary" id="extUse">Use this file</button>
+    </div>
+    <div class="actions">
+      <button type="button" class="btn ghost" id="extCancel">Cancel</button>
+      <button type="button" class="btn ghost" id="extAdopt">I downloaded it</button>
+      <button type="button" class="btn primary" id="extGo">Open in browser</button>
+    </div>
+  </dialog>
 
   <!-- Choose where a download is saved -->
   <dialog id="saveDialog" class="save-dialog">

@@ -9,6 +9,12 @@ test('titles are cleaned for searching', () => {
   assert.equal(searchTerms('Hades - Ultimate Edition')[0], 'Hades');
 });
 
+test('"Free Download" and similar junk is stripped', () => {
+  assert.equal(searchTerms('ASTRONEER Free Download [v1.36.46.0+Co-op]')[0], 'ASTRONEER');
+  assert.equal(searchTerms('UBERMOSH Full Collection Free Download (Full Bundle)')[0], 'UBERMOSH Full Collection');
+  assert.ok(searchTerms('UBERMOSH Full Collection Free Download (Full Bundle)').includes('UBERMOSH'));
+});
+
 test('subtitle fallback is offered', () => {
   assert.ok(searchTerms('Dying Light: The Following').includes('Dying Light'));
   assert.equal(searchTerms('Dying Light: The Following')[0], 'Dying Light: The Following');
@@ -97,4 +103,8 @@ test('trailers and requirements come through, from Steam only', () => {
   assert.equal(c.movies[0].src, 'https://video.akamai.steamstatic.com/a.mp4');
   assert.deepEqual(c.req.min, ['OS: Windows 10', 'RAM: 8 GB']);
   assert.deepEqual(reqLines([]).min, []);
+});
+
+test('a short first word is not used as a loose fallback', () => {
+  assert.ok(!searchTerms('Big Mountain Adventure').includes('Big'));
 });

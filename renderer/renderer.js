@@ -5,8 +5,6 @@ const favCount = document.getElementById('favCount');
 const pageGames = document.getElementById('pageGames');
 const pageStats = document.getElementById('pageStats');
 const pageFriends = document.getElementById('pageFriends');
-const pageSecret = document.getElementById('pageSecret');
-const pageTools = document.getElementById('pageTools');
 const pageSettings = document.getElementById('pageSettings');
 const pageDownloads = document.getElementById('pageDownloads');
 
@@ -49,6 +47,10 @@ const dialogTitle = document.getElementById('dialogTitle');
 const fPath = document.getElementById('fPath');
 const fName = document.getElementById('fName');
 const coverSection = document.getElementById('coverSection');
+const optSection = document.getElementById('optSection');
+const fArgs = document.getElementById('fArgs');
+const fAddMin = document.getElementById('fAddMin');
+const fNotes = document.getElementById('fNotes');
 const coverPreview = document.getElementById('coverPreview');
 
 let games = [];
@@ -248,8 +250,8 @@ function paintCover(el, g, compact = false) {
 function moveInk() {
   const active = tabsEl.querySelector('.tab.active');
   if (!active) return;
-  tabInk.style.width = active.offsetWidth + 'px';
-  tabInk.style.transform = `translateX(${active.offsetLeft}px)`;
+  tabInk.style.height = active.offsetHeight + 'px';
+  tabInk.style.transform = `translateY(${active.offsetTop}px)`;
 }
 
 function setTab(name) {
@@ -267,10 +269,7 @@ function setTab(name) {
   pageGames.hidden = !onGames;
   pageStats.hidden = name !== 'stats';
   pageFriends.hidden = name !== 'friends';
-  pageSecret.hidden = name !== 'secret';
-  pageTools.hidden = name !== 'tools';
   if (name === 'friends') openFriendsTab();
-  if (name === 'tools') markToolsSeen();
   pageSettings.hidden = name !== 'settings';
   pageDownloads.hidden = name !== 'downloads';
   main.scrollTop = 0;
@@ -278,7 +277,7 @@ function setTab(name) {
   render({ intro: true });
 
   if (!onGames) {
-    const page = name === 'stats' ? pageStats : name === 'friends' ? pageFriends : name === 'secret' ? pageSecret : name === 'tools' ? pageTools : name === 'downloads' ? pageDownloads : pageSettings;
+    const page = name === 'stats' ? pageStats : name === 'friends' ? pageFriends : name === 'downloads' ? pageDownloads : pageSettings;
     page.classList.remove('enter');
     void page.offsetWidth; // restart the entrance animation
     page.classList.add('enter');
@@ -288,191 +287,9 @@ function setTab(name) {
 tabsEl.addEventListener('click', (e) => {
   const btn = e.target.closest('.tab');
   if (!btn) return;
-  if (btn.dataset.tab === 'secret' && !secretOpen) { askSecretCode(); return; } // needs the code first
   setTab(btn.dataset.tab);
 });
 
-// ---------- Tools section ----------
-let toolList = [];
-let toolCat = 'All';
-async function loadTools() {
-  try { toolList = await window.launcher.toolsList(); } catch { toolList = []; }
-  paintTools();
-}
-function paintTools() {
-  const grid = document.getElementById('toolGrid'), chips = document.getElementById('toolChips');
-  document.getElementById('toolEmpty').hidden = toolList.length > 0;
-  document.getElementById('toolsSub').textContent = toolList.length ? `${toolList.length} tool${toolList.length === 1 ? '' : 's'}, one click each` : 'Coming soon';
-  const cats = [...new Set(toolList.map((t) => t.category).filter(Boolean))];
-  if (toolCat !== 'All' && !cats.includes(toolCat)) toolCat = 'All';
-  document.getElementById('toolBar').hidden = toolList.length < 5;
-  const q = document.getElementById('toolSearch').value.trim().toLowerCase();
-  chips.hidden = cats.length < 2;
-  chips.replaceChildren(...(cats.length < 2 ? [] : ['All', ...cats].map((c) => {
-    const b = make('button', 'sect' + (c === toolCat ? ' on' : ''));
-    b.type = 'button'; b.append(make('span', 'sect-name', c));
-    b.addEventListener('click', () => { toolCat = c; paintTools(); });
-    return b;
-  })));
-  grid.replaceChildren(...toolList.filter((t) => (toolCat === 'All' || t.category === toolCat) && (!q || (t.name + ' ' + (t.description || '')).toLowerCase().includes(q))).map((t) => {
-    const card = make('article', 'tool');
-    card.style.setProperty('--h', String(hueFor(t.name)));
-    const art = make('div', 'tool-art', t.name.trim()[0].toUpperCase());
-    const top = make('div', 'tool-top');
-    top.append(art, make('div', 'tool-name', t.name));
-    const meta = make('div', 'tool-meta');
-    [t.category, t.size, t.version && 'v' + t.version.replace(/^v/i, '')].filter(Boolean).forEach((m) => meta.append(make('span', '', m)));
-    const btn = make('button', 'btn primary tool-dl');
-    btn.innerHTML = ICON_DL + '<span>Download</span>';
-    btn.addEventListener('click', () => askWhere((req) => window.launcher.toolStart(t.id, req)));
-    card.append(top, make('p', 'tool-desc', t.description || 'No description yet.'), meta, btn);
-    return card;
-  }));
-}
-document.getElementById('toolSearch').addEventListener('input', paintTools);
-
-// Tools sources: links to a tools list the person added (Pastebin, GitHub...), like Downloads sources.
-const toolSrcDialog = document.getElementById('toolSrcDialog');
-const toolSrcMsg = document.getElementById('toolSrcMsg');
-function toolSrcSay(text, kind) { toolSrcMsg.hidden = !text; toolSrcMsg.textContent = text || ''; toolSrcMsg.className = 'src-msg' + (kind ? ' ' + kind : ''); }
-async function renderToolSources() {
-  const box = document.getElementById('toolSrcList');
-  let list = [];
-  try { list = await window.launcher.toolSources(); } catch {}
-  box.replaceChildren(...list.map((s) => {
-    const row = make('div', 'src-row');
-    const main = make('div', 'row-main');
-    main.append(make('div', 'row-title', s.name || s.url));
-    const sub = make('div', 'row-sub' + (s.error ? ' err' : ''), s.error ? s.error : `${s.count} tool${s.count === 1 ? '' : 's'}`);
-    sub.title = s.url;
-    main.append(sub);
-    const actions = make('div', 'row-actions');
-    actions.append(miniBtn('Remove', async () => { await window.launcher.toolRemoveSource(s.id); await loadTools(); renderToolSources(); }));
-    row.append(main, actions);
-    return row;
-  }));
-}
-document.getElementById('toolSrcOpen').addEventListener('click', () => {
-  toolSrcSay(''); document.getElementById('toolSrcUrl').value = ''; renderToolSources();
-  if (!toolSrcDialog.open) toolSrcDialog.showModal();
-});
-document.getElementById('toolSrcClose').addEventListener('click', () => toolSrcDialog.close());
-document.getElementById('toolSrcForm').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const input = document.getElementById('toolSrcUrl'), btn = document.getElementById('toolSrcAdd');
-  const url = input.value.trim();
-  if (!url) return;
-  btn.disabled = true; btn.textContent = 'Reading…'; toolSrcSay('Reading the list…', 'info');
-  try {
-    const r = await window.launcher.toolAddSource(url);
-    toolSrcSay('');
-    input.value = '';
-    await loadTools();
-    renderToolSources();
-    showToast(`Added ${r.name}: ${r.count} tool${r.count === 1 ? '' : 's'}.`, 'info');
-  } catch (err) {
-    toolSrcSay(cleanIpcError(err));
-  } finally {
-    btn.disabled = false; btn.textContent = 'Add';
-  }
-});
-function markToolsSeen() {
-  document.getElementById('toolsNew').hidden = true;
-  if (!settings.toolsSeen) saveSettings({ toolsSeen: true });
-}
-// the "New" announcement, once
-const newsDialog = document.getElementById('newsDialog');
-function maybeAnnounceTools() {
-  document.getElementById('toolsNew').hidden = !!settings.toolsSeen;
-  if (settings.toolsAnnounced) return;
-  setTimeout(() => {
-    if (settings.toolsAnnounced || document.querySelector('dialog[open]')) return;
-    saveSettings({ toolsAnnounced: true });
-    if (!toolList.length) document.getElementById('newsSub').textContent = 'Coming soon \u{1F609}';
-    newsDialog.showModal();
-  }, 2200);
-}
-document.getElementById('newsLater').addEventListener('click', () => newsDialog.close());
-document.getElementById('newsLater2').addEventListener('click', () => newsDialog.close());
-document.getElementById('newsGo').addEventListener('click', () => { newsDialog.close(); setTab('tools'); });
-
-// ---------- Secret section ----------
-let secretOpen = false;
-const secretDialog = document.getElementById('secretDialog');
-const secretCode = document.getElementById('secretCode');
-const secretErr = document.getElementById('secretErr');
-function askSecretCode() {
-  secretCode.value = ''; secretErr.hidden = true;
-  if (!secretDialog.open) secretDialog.showModal();
-  secretCode.focus();
-}
-const GH_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38v-1.34c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.23.83 1.23.83.72 1.22 1.88.87 2.33.66.07-.52.28-.87.5-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>';
-function paintSecret(st) {
-  const repos = st.repos || [];
-  const grid = document.getElementById('repoGrid');
-  grid.hidden = !repos.length;
-  document.getElementById('repoHead').hidden = !repos.length;
-  document.getElementById('soonBox').hidden = repos.length > 0;
-  document.getElementById('repoSub').textContent = `${repos.length} GitHub project${repos.length === 1 ? '' : 's'}`;
-  document.getElementById('legendCard').hidden = repos.length > 0 && !st.ready; // GitHub list replaces the single download unless one is also set
-  grid.replaceChildren(...repos.map((r) => {
-    const card = make('article', 'tool');
-    card.style.setProperty('--h', String(hueFor(r.name)));
-    const art = make('div', 'tool-art');
-    art.innerHTML = GH_ICON;
-    const top = make('div', 'tool-top');
-    top.append(art, make('div', 'tool-name', r.name));
-    const meta = make('div', 'tool-meta');
-    if (r.language) { const l = make('span', 'repo-lang'); l.append(make('i'), document.createTextNode(r.language)); meta.append(l); }
-    if (r.stars) meta.append(make('span', '', '\u2605 ' + r.stars));
-    const btn = make('button', 'btn primary tool-dl');
-    btn.append(make('span', '', 'Open on GitHub \u2197'));
-    btn.addEventListener('click', () => window.launcher.secretOpenRepo(r.id));
-    card.append(top, make('p', 'tool-desc', r.description || 'No description yet.'), make('div', 'repo-path', r.repo), meta, btn);
-    return card;
-  }));
-  document.getElementById('secretTitle').textContent = st.title || 'Secret download';
-  const note = document.getElementById('secretNote');
-  const go = document.getElementById('secretGo');
-  note.hidden = st.ready;
-  go.disabled = !st.ready;
-  if (!st.ready) note.textContent = 'No download has been added yet.';
-}
-document.getElementById('secretCancel').addEventListener('click', () => secretDialog.close());
-document.getElementById('secretForm').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const r = await window.launcher.secretUnlock(secretCode.value);
-  if (r.ok) {
-    secretOpen = true; secretDialog.close(); paintSecret(r); setTab('secret');
-    document.getElementById('legendCard').classList.remove('reveal'); void document.getElementById('legendCard').offsetWidth; document.getElementById('legendCard').classList.add('reveal');
-  } else {
-    secretErr.textContent = r.wait ? `Too many tries. Wait ${r.wait} seconds.` : 'Wrong code.';
-    secretErr.hidden = false; secretCode.select();
-    secretDialog.classList.remove('shake'); void secretDialog.offsetWidth; secretDialog.classList.add('shake');
-  }
-});
-const whereDialog = document.getElementById('whereDialog');
-let pendingStart = null; // what to do once the person says where to save: (req) => Promise
-function askWhere(fn) { pendingStart = fn; whereDialog.showModal(); }
-document.getElementById('secretGo').addEventListener('click', () => askWhere((req) => window.launcher.secretStart(req)));
-document.getElementById('whereCancel').addEventListener('click', () => whereDialog.close());
-async function startPending(req) {
-  whereDialog.close();
-  try {
-    const entry = await pendingStart(req);
-    showToast('Download started. It shows up here in Downloads.', 'info');
-    if (entry && entry.id && !downloadList.some((x) => x.id === entry.id)) downloadList = [...downloadList, entry]; // so the Downloads tab exists right away
-    updateDownloads();
-    setTab('downloads'); // so the person sees it, and the FileKeeper window opens on top
-  } catch (err) {
-    showToast(String((err && err.message) || err).replace(/^Error invoking remote method '[^']*': (Error: )?/, ''));
-  }
-}
-document.getElementById('whereDownloads').addEventListener('click', () => startPending({ useDownloads: true }));
-document.getElementById('whereChoose').addEventListener('click', async () => {
-  const dir = await window.launcher.downloadPickDirFor();
-  if (dir) startPending({ dir });
-});
 window.addEventListener('resize', moveInk);
 
 // ---------- Sorting ----------
@@ -580,6 +397,89 @@ function paintHeroFloat() {
   stage.addEventListener('pointerleave', () => { mx = 0; my = 0; stage.style.setProperty('--mx', '0'); stage.style.setProperty('--my', '0'); });
   document.addEventListener('visibilitychange', () => document.body.classList.toggle('paused', document.hidden)); // no animation work while minimised
 })();
+// The big panel for the game you played last: tint, title, numbers, cover, watermark letter.
+let heroSig = '';
+function paintHeroGame(last, isFav) {
+  const stage = document.getElementById('heroStage');
+  const box = document.getElementById('heroGame');
+  const art = document.getElementById('heroArt');
+  const edit = document.getElementById('heroEdit');
+  const show = !!last && !isFav;
+  box.hidden = art.hidden = edit.hidden = !show;
+  document.getElementById('heroRandom').hidden = !show || games.filter((g) => g.path && !g.running).length < 2;
+  stage.classList.toggle('has-game', show);
+  stage.classList.toggle('is-live', show && !!last.running);
+  if (!show) { heroSig = ''; stage.classList.remove('has-art'); return; }
+  stage.style.setProperty('--hero-rgb', glowFor(last));
+  document.getElementById('heroGameEyebrow').textContent = last.running ? 'Playing now' : 'Continue playing';
+  const bits = [];
+  if (last.playTimeSeconds) bits.push(['Played', hoursText(last.playTimeSeconds)]);
+  if (last.lastPlayed && !last.running) bits.push(['Last played', agoText(last.lastPlayed)]);
+  if (games.length > 1) bits.push(['Library', `${games.length} games`]);
+  document.getElementById('heroGameMeta').replaceChildren(...bits.map(([l, v]) => {
+    const c = make('div', 'hg-stat');
+    c.append(make('span', 'hg-l', l), make('b', 'hg-v', v));
+    return c;
+  }));
+  edit.onclick = () => openDialog('edit', last);
+  // everything below only changes when the game (or its cover) changes, so the entrance plays once per game
+  const sig = last.id + '|' + (last.cover || '') + '|' + last.name;
+  if (sig === heroSig) return;
+  heroSig = sig;
+  const ht = document.getElementById('heroGameTitle');
+  ht.setAttribute('aria-label', last.name);
+  ht.dataset.len = last.name.length > 24 ? 'xl' : last.name.length > 14 ? 'l' : '';
+  let ci = 0;
+  ht.replaceChildren(...last.name.split(/(\s+)/).map((part) => {
+    if (/^\s+$/.test(part)) return document.createTextNode(' ');
+    const w = make('span', 'hg-w');
+    w.setAttribute('aria-hidden', 'true');
+    for (const ch of part) { const s = make('span', 'hg-c', ch); s.style.setProperty('--ci', String(ci++)); w.appendChild(s); }
+    return w;
+  }));
+  document.getElementById('heroLetter').textContent = (last.name.match(/[\p{L}\p{N}]/u) || ['?'])[0].toUpperCase();
+  art.style.backgroundImage = '';
+  art.className = 'hero-art cover';
+  paintCover(art, last, false);
+  // the panel's backdrop is the game's own art, blurred and dimmed
+  const artBg = document.getElementById('heroArtBg');
+  artBg.classList.remove('in');
+  if (last.cover) {
+    artBg.style.backgroundImage = `url("${coverUrl(last.cover)}")`;
+    stage.classList.add('has-art');
+    void artBg.offsetWidth;
+    artBg.classList.add('in');
+  } else {
+    artBg.style.backgroundImage = '';
+    stage.classList.remove('has-art');
+  }
+  // replay the cover's entrance
+  stage.classList.remove('swap');
+  void stage.offsetWidth;
+  stage.classList.add('swap');
+}
+
+// The big numbers count up once, the first time they appear.
+let countedUp = false;
+function countUpOnce() {
+  const row = document.getElementById('statRow');
+  if (countedUp || row.hidden || !row.children.length) return;
+  countedUp = true;
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  row.querySelectorAll('.stat-b').forEach((el) => {
+    const m = /^(\d+(?:\.\d+)?)(.*)$/.exec(el.textContent.trim());
+    if (!m) return;
+    const end = parseFloat(m[1]), dec = m[1].includes('.') ? 1 : 0, tail = m[2];
+    const t0 = performance.now(), dur = 1100;
+    const step = (t) => {
+      const k = Math.min(1, (t - t0) / dur), e = 1 - Math.pow(1 - k, 3);
+      el.textContent = (end * e).toFixed(dec) + tail;
+      if (k < 1) requestAnimationFrame(step);
+    };
+    el.textContent = (0).toFixed(dec) + tail;
+    requestAnimationFrame(step);
+  });
+}
 function paintHero(base, isFav) {
   const heroPlay = document.getElementById('heroPlay');
   const active = downloadList.filter((d) => ['queued', 'waiting', 'downloading', 'extracting'].includes(d.status)).length;
@@ -587,6 +487,7 @@ function paintHero(base, isFav) {
   document.getElementById('heroPillText').textContent = running ? `Playing ${running.name}` : active ? `${active} download${active === 1 ? '' : 's'} running` : isFav ? 'Your favorites' : 'Your library';
   const last = running || [...games].filter((g) => g.lastPlayed).sort((a, b) => new Date(b.lastPlayed) - new Date(a.lastPlayed))[0];
   heroPlay.hidden = !last || isFav;
+  paintHeroGame(last, isFav);
   if (last) {
     heroPlay.innerHTML = (last.running ? ICON_STOP : ICON_PLAY) + `<span>${last.running ? 'Stop' : 'Play'} ${last.name.replace(/[<>&]/g, '')}</span>`;
     heroPlay.onclick = () => toggleGame(last);
@@ -605,6 +506,7 @@ function paintHero(base, isFav) {
       cell('Downloads', String(active), 'in progress')
     );
   }
+  countUpOnce();
   paintHeroFloat();
 }
 
@@ -869,6 +771,11 @@ function renderSettings() {
     b.setAttribute('aria-pressed', String(b.dataset.size === settings.cardSize));
   });
   document.querySelectorAll('#themePicker button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.theme === (settings.theme || 'dark'))));
+  document.getElementById('customRow').hidden = settings.theme !== 'custom';
+  const cc = customColours();
+  document.getElementById('cuBg').value = cc.bg;
+  document.getElementById('cuText').value = cc.text;
+  document.getElementById('cuAccent').value = cc.accent;
   document.getElementById('optSplash').checked = !!settings.startupAnimation;
   document.getElementById('optSplashTrail').checked = settings.splashTrail !== false;
   document.getElementById('optSplashTrail').disabled = !settings.startupAnimation;
@@ -876,6 +783,9 @@ function renderSettings() {
   document.getElementById('optBlurAdult').checked = settings.blurAdult !== false;
   document.getElementById('optDlLimit').value = String(settings.dlLimit || 0);
   document.getElementById('optDlConn').value = String(settings.dlConnections || 4);
+  document.getElementById('optDlParallel').value = String(settings.dlParallel || 3);
+  paintAccentOption();
+  loadDebrid();
   document.getElementById('optDiscover').checked = settings.showDiscover !== false;
   document.getElementById('optDownloads').checked = settings.showDownloads !== false;
 
@@ -900,10 +810,41 @@ function renderSettings() {
     : '';
 }
 
-const THEMES = ['dark', 'midnight', 'violet', 'crimson', 'forest', 'light'];
+const THEMES = ['dark', 'midnight', 'violet', 'crimson', 'forest', 'light', 'ember', 'ocean', 'rose', 'volt', 'nord', 'sand', 'custom'];
+const CUSTOM_DEFAULT = { bg: '#0e0e12', text: '#eeeef2', accent: '#7c9cff' };
+const HEX6 = /^#[0-9a-f]{6}$/i;
+function customColours() {
+  const c = settings.customTheme || {};
+  return { bg: HEX6.test(c.bg) ? c.bg : CUSTOM_DEFAULT.bg, text: HEX6.test(c.text) ? c.text : CUSTOM_DEFAULT.text, accent: HEX6.test(c.accent) ? c.accent : CUSTOM_DEFAULT.accent };
+}
+// The custom theme only sets three colours; styles.css works out panels, lines and muted text from them.
+function applyCustomTheme(c = customColours()) {
+  const root = document.documentElement.style;
+  const lum = (hex) => { const n = parseInt(hex.slice(1), 16); return (0.2126 * (n >> 16) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255)) / 255; };
+  root.setProperty('--cu-bg', c.bg);
+  root.setProperty('--cu-text', c.text);
+  root.setProperty('--cu-accent', c.accent);
+  root.setProperty('--cu-ink', accentInk(c.accent));
+  root.setProperty('--cu-scheme', lum(c.bg) > 0.5 ? 'light' : 'dark');
+}
+function applyView() {
+  const v = ['grid', 'list', 'compact'].includes(settings.libView) ? settings.libView : 'grid';
+  grid.dataset.view = v;
+  document.querySelectorAll('#viewSwitch button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === v)));
+}
+document.getElementById('viewSwitch').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-view]');
+  if (!b) return;
+  saveSettings({ libView: b.dataset.view });
+  render({ intro: true });
+});
 function applySettings() {
   document.documentElement.dataset.size = settings.cardSize;
   document.documentElement.dataset.theme = THEMES.includes(settings.theme) ? settings.theme : 'dark';
+  if (settings.theme === 'custom') applyCustomTheme();
+  applyView();
+  applyBigPicture();
+  paintBackupCopy();
   sortSelect.value = settings.sort;
 }
 
@@ -917,6 +858,13 @@ document.getElementById('themePicker').addEventListener('click', (e) => {
   const b = e.target.closest('button[data-theme]');
   if (b) saveSettings({ theme: b.dataset.theme });
 });
+
+const cuNow = () => ({ bg: document.getElementById('cuBg').value, text: document.getElementById('cuText').value, accent: document.getElementById('cuAccent').value });
+for (const id of ['cuBg', 'cuText', 'cuAccent']) {
+  document.getElementById(id).addEventListener('input', () => applyCustomTheme(cuNow())); // live preview
+  document.getElementById(id).addEventListener('change', () => saveSettings({ customTheme: cuNow() }));
+}
+document.getElementById('cuReset').addEventListener('click', () => saveSettings({ customTheme: null }));
 
 document.getElementById('sizeSeg').addEventListener('click', (e) => {
   const b = e.target.closest('button[data-size]');
@@ -1113,6 +1061,7 @@ function closeWelcome() {
   authPass.value = '';
   setAccountOpen(false); // fades the welcome screen out
   setTimeout(() => { if (!locked) accountPop.classList.remove('locked'); }, 360);
+  setTimeout(maybeShowWhatsNew, 700); // a brand new install sees the big pop-up right after the welcome screen
 }
 document.getElementById('authSkip').addEventListener('click', closeWelcome);
 
@@ -1265,6 +1214,14 @@ async function openDialog(mode, game) {
   dialogTitle.textContent = mode === 'add' ? 'Add game' : game.path ? 'Edit game' : 'Locate game';
   loadExeSuggestions(mode === 'edit' && game?.path ? game.id : null);
   coverSection.hidden = mode === 'add';
+  optSection.hidden = mode === 'add' || !game?.path; // needs a game that is set up on this PC
+  fArgs.value = game?.launchArgs || '';
+  fAddMin.value = '';
+  fNotes.value = game?.notes || '';
+  document.getElementById('shotsText').value = game?.shotsDir || '';
+  document.getElementById('shotsOpen').hidden = !game?.shotsDir;
+  document.getElementById('filesNote').textContent = FILES_NOTE;
+  paintSaves(!optSection.hidden && game?.id ? game.id : null);
   fPath.value = form.path;
   fName.value = form.name;
   updateCoverPreview();
@@ -1283,6 +1240,69 @@ async function openDialog(mode, game) {
   fName.select();
 }
 
+document.getElementById('makeShortcut').addEventListener('click', async () => {
+  if (!form || !form.id) return;
+  const r = await window.launcher.makeShortcut(form.id);
+  showToast(r && r.ok ? 'Shortcut added to your desktop.' : (r && r.error) || 'Could not make the shortcut.', r && r.ok ? 'info' : undefined);
+});
+// ---- Save backups (inside the edit dialog) ----
+const saveDirText = document.getElementById('saveDirText');
+const saveActions = document.getElementById('saveActions');
+const saveList = document.getElementById('saveList');
+function saveWhen(name) {
+  const m = /^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})(?:-([a-z]+))?\.zip$/.exec(name);
+  if (!m) return name;
+  const d = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]);
+  const tag = m[7] === 'auto' ? ' · after playing' : m[7] === 'before' ? ' · before a restore' : '';
+  return d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) + tag;
+}
+function paintSaves(id, st) {
+  saveList.textContent = '';
+  if (!id) { saveDirText.value = ''; saveActions.hidden = true; saveList.hidden = true; return; }
+  const draw = (s) => {
+    if (!form || form.id !== id) return; // the dialog moved on
+    saveDirText.value = s.dir || '';
+    saveActions.hidden = !s.dir;
+    const items = s.backups || [];
+    saveList.hidden = !items.length;
+    saveList.textContent = '';
+    for (const b of items) {
+      const li = document.createElement('li');
+      const label = document.createElement('span');
+      label.textContent = `${saveWhen(b.name)}  ${bytesText(b.size)}`;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn ghost';
+      btn.textContent = 'Restore';
+      btn.addEventListener('click', async () => {
+        if (!window.confirm('Restore this backup? The files in the save folder are replaced. What is there now is backed up first.')) return;
+        btn.disabled = true;
+        const r = await window.launcher.saveRestore(id, b.name);
+        btn.disabled = false;
+        if (r && r.ok) { showToast('Save restored.', 'info'); draw(r); } else showToast((r && r.error) || 'Could not restore.');
+      });
+      li.append(label, btn);
+      saveList.append(li);
+    }
+  };
+  if (st) draw(st); else window.launcher.saveState(id).then((s) => { if (s && s.ok) draw(s); }).catch(() => {});
+}
+document.getElementById('savePick').addEventListener('click', async () => {
+  if (!form || !form.id) return;
+  const r = await window.launcher.savePick(form.id);
+  if (r && r.ok === false) showToast(r.error || 'Could not use that folder.');
+  else if (r && !r.canceled) { showToast('Save folder set. Zruxr backs it up after you play.', 'info'); paintSaves(form.id, r); }
+});
+document.getElementById('saveNow').addEventListener('click', async () => {
+  if (!form || !form.id) return;
+  const r = await window.launcher.saveBackup(form.id);
+  if (r && r.ok) { showToast('Backed up.', 'info'); paintSaves(form.id, r); } else showToast((r && r.error) || 'Could not back up.');
+});
+document.getElementById('saveForget').addEventListener('click', async () => {
+  if (!form || !form.id) return;
+  const r = await window.launcher.saveClear(form.id);
+  paintSaves(form.id, r);
+});
 fName.addEventListener('input', () => { if (form && !form.coverSrc && !(form.existingCover && !form.resetCover)) updateCoverPreview(); });
 
 // "Change .exe": the other programs found in the game's folder, best first. Click one to use it.
@@ -1364,6 +1384,9 @@ document.getElementById('gameForm').addEventListener('submit', async (e) => {
       path: form.path,
       coverSrc: form.coverSrc,
       resetCover: form.resetCover,
+      launchArgs: optSection.hidden ? undefined : fArgs.value,
+      addMinutes: optSection.hidden ? undefined : Number(fAddMin.value) || 0,
+      notes: optSection.hidden ? undefined : fNotes.value,
     });
   }
   dialog.close();
@@ -1865,7 +1888,7 @@ let cmdItems = [], cmdSel = 0;
 
 function cmdAll() {
   const out = [];
-  const tabs = [['library', 'Library'], ['downloads', 'Downloads'], ['tools', 'Tools'], ['favorites', 'Favorites'], ['stats', 'Stats'], ['friends', 'Friends'], ['settings', 'Settings']];
+  const tabs = [['library', 'Library'], ['downloads', 'Downloads'], ['favorites', 'Favorites'], ['stats', 'Stats'], ['friends', 'Friends'], ['settings', 'Settings']];
   for (const [id, label] of tabs) {
     if (id === 'downloads' && document.getElementById('dlTab').hidden) continue;
     out.push({ kind: 'Go to', label, run: () => setTab(id) });
@@ -1939,6 +1962,156 @@ document.addEventListener('keydown', (e) => {
 });
 
 
+
+
+// ---------- Edit dialog: screenshots folder, check files, move game ----------
+const FILES_NOTE = 'Check files remembers every file the first time and compares later, so a missing or changed file shows up. Move game works for games Zruxr installed.';
+document.getElementById('shotsPick').addEventListener('click', async () => {
+  if (!form || !form.id) return;
+  const r = await window.launcher.shotsPick(form.id);
+  if (!r.ok) return showToast(r.error || 'Could not set that folder.');
+  document.getElementById('shotsText').value = r.dir || '';
+  document.getElementById('shotsOpen').hidden = !r.dir;
+  if (r.dir && !r.canceled) { const g = games.find((x) => x.id === form.id); if (g) g.shotsDir = r.dir; }
+});
+document.getElementById('shotsOpen').addEventListener('click', async () => {
+  if (!form || !form.id) return;
+  const r = await window.launcher.shotsOpen(form.id);
+  if (!r.ok) showToast(r.error || 'Could not open the folder.');
+});
+document.getElementById('filesCheck').addEventListener('click', async (e) => {
+  if (!form || !form.id) return;
+  const btn = e.currentTarget, note = document.getElementById('filesNote');
+  btn.disabled = true; note.textContent = 'Checking…';
+  const r = await window.launcher.checkFiles(form.id, false);
+  btn.disabled = false;
+  if (!r.ok) { note.textContent = r.error || 'Could not check the files.'; return; }
+  if (r.first) { note.textContent = `Saved a list of ${r.total} files. Press Check files again later to compare against it.`; return; }
+  const bad = (r.missingCount || 0) + (r.changedCount || 0);
+  if (!bad) { note.textContent = `All ${r.total} files are there and unchanged${r.added ? ` (${r.added} new file${r.added === 1 ? '' : 's'} added since)` : ''}.`; return; }
+  const parts = [];
+  if (r.missingCount) parts.push(`${r.missingCount} missing (${r.missing.slice(0, 3).join(', ')}${r.missingCount > 3 ? ', …' : ''})`);
+  if (r.changedCount) parts.push(`${r.changedCount} changed (${r.changed.slice(0, 3).join(', ')}${r.changedCount > 3 ? ', …' : ''})`);
+  note.textContent = `Problem: ${parts.join(' and ')}. Reinstalling the game usually fixes it. If you changed them on purpose, press the button below to use today's files as the new list.`;
+  let reset = document.getElementById('filesReset');
+  if (!reset) {
+    reset = make('button', 'btn ghost', 'Use today\'s files as the list');
+    reset.type = 'button'; reset.id = 'filesReset';
+    reset.addEventListener('click', async () => { const x = await window.launcher.checkFiles(form.id, true); note.textContent = x.ok ? `Saved a new list of ${x.total} files.` : x.error; reset.remove(); });
+    note.after(reset);
+  }
+});
+document.getElementById('filesMove').addEventListener('click', async (e) => {
+  if (!form || !form.id) return;
+  const btn = e.currentTarget, note = document.getElementById('filesNote');
+  btn.disabled = true; note.textContent = 'Pick a folder…';
+  const r = await window.launcher.moveGame(form.id);
+  btn.disabled = false;
+  if (r.canceled) { note.textContent = FILES_NOTE; return; }
+  if (!r.ok) { note.textContent = r.error || 'Could not move the game.'; return; }
+  games = r.games; render();
+  fPath.value = (games.find((x) => x.id === form.id) || {}).path || fPath.value;
+  note.textContent = `Moved to ${r.to}.`;
+  showToast('Game moved.', 'info');
+});
+
+// ---------- Pick a random game ----------
+document.getElementById('heroRandom').addEventListener('click', () => {
+  const pool = games.filter((g) => g.path && !g.running);
+  if (!pool.length) return;
+  const g = pool[Math.floor(Math.random() * pool.length)];
+  if (confirm(`Play "${g.name}"?`)) toggleGame(g);
+});
+
+// ---------- Settings: backup copy folder ----------
+function paintBackupCopy() {
+  const dir = settings.backupCopyDir || '';
+  document.getElementById('backupCopyDesc').textContent = dir
+    ? `Each new save backup is also copied to ${dir}\\Zruxr saves.`
+    : 'Also put a copy of each save backup in a folder, such as OneDrive or Dropbox, so your saves are safe on another disk.';
+  document.getElementById('backupCopyClear').hidden = !dir;
+}
+document.getElementById('backupCopyPick').addEventListener('click', async () => { settings = await window.launcher.pickBackupCopy(false); paintBackupCopy(); });
+document.getElementById('backupCopyClear').addEventListener('click', async () => { settings = await window.launcher.pickBackupCopy(true); paintBackupCopy(); });
+
+// ---------- Big Picture mode + controller ----------
+let bigApplied = null;
+function applyBigPicture() {
+  const on = !!settings.bigPicture;
+  document.documentElement.classList.toggle('big', on);
+  document.getElementById('optBig').checked = on;
+  if (bigApplied !== on) { if (bigApplied !== null || on) window.launcher.setFullscreen(on); bigApplied = on; }
+}
+document.getElementById('optBig').addEventListener('change', (e) => saveSettings({ bigPicture: e.target.checked }));
+document.addEventListener('keydown', (e) => { if (e.key === 'F11') { e.preventDefault(); saveSettings({ bigPicture: !settings.bigPicture }); } });
+
+(function controller() {
+  let prev = {};
+  let nextRepeat = 0;
+  const visible = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden'; };
+  const scope = () => [...document.querySelectorAll('dialog[open]')].pop() || document;
+  const targets = () => [...scope().querySelectorAll('button:not([disabled]), a[href], input:not([type=hidden]):not([disabled]), select:not([disabled]), textarea, [tabindex="0"]')].filter(visible);
+  function move(dx, dy) {
+    document.body.classList.add('pad');
+    const list = targets();
+    if (!list.length) return;
+    const cur = document.activeElement && list.includes(document.activeElement) ? document.activeElement : null;
+    if (!cur) { list[0].focus(); return; }
+    const a = cur.getBoundingClientRect(), ax = a.left + a.width / 2, ay = a.top + a.height / 2;
+    let best = null, bestScore = Infinity;
+    for (const el of list) {
+      if (el === cur) continue;
+      const b = el.getBoundingClientRect(), bx = b.left + b.width / 2, by = b.top + b.height / 2;
+      const along = (bx - ax) * dx + (by - ay) * dy;
+      if (along <= 4) continue;
+      const across = Math.abs((bx - ax) * dy) + Math.abs((by - ay) * dx);
+      const score = along + across * 2.2;
+      if (score < bestScore) { bestScore = score; best = el; }
+    }
+    if (best) { best.focus({ preventScroll: true }); best.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' }); }
+  }
+  function press(i) {
+    if (i === 0) { const el = document.activeElement; if (el && el !== document.body) el.click(); }
+    else if (i === 1) { const d = [...document.querySelectorAll('dialog[open]')].pop(); if (d) d.close(); else document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); }
+    else if (i === 3) document.getElementById('search').focus();
+    else if (i === 4 || i === 5) {
+      const names = [...document.querySelectorAll('.tab[data-tab]')].filter(visible).map((t) => t.dataset.tab);
+      const at = Math.max(0, names.indexOf(tab));
+      setTab(names[(at + (i === 5 ? 1 : names.length - 1)) % names.length]);
+    }
+  }
+  function frame(now) {
+    const pad = (navigator.getGamepads ? [...navigator.getGamepads()] : []).find(Boolean);
+    if (pad) {
+      const b = (n) => !!(pad.buttons[n] && pad.buttons[n].pressed);
+      const ax = pad.axes[0] || 0, ay = pad.axes[1] || 0;
+      const dir = b(14) || ax < -0.55 ? [-1, 0] : b(15) || ax > 0.55 ? [1, 0] : b(12) || ay < -0.55 ? [0, -1] : b(13) || ay > 0.55 ? [0, 1] : null;
+      if (dir) { if (now >= nextRepeat) { move(dir[0], dir[1]); nextRepeat = now + (prev.held ? 170 : 380); prev.held = true; } } else { prev.held = false; nextRepeat = 0; }
+      for (const i of [0, 1, 3, 4, 5]) { if (b(i) && !prev[i]) { document.body.classList.add('pad'); press(i); } prev[i] = b(i); }
+    }
+    requestAnimationFrame(frame);
+  }
+  window.addEventListener('gamepadconnected', () => { document.body.classList.add('pad'); showToast('Controller connected. D-pad moves, A selects, B goes back, LB and RB switch pages.', 'info'); });
+  window.addEventListener('mousemove', () => document.body.classList.remove('pad'), { passive: true });
+  requestAnimationFrame(frame);
+})();
+
+// ---------- Small hand-made touches ----------
+(function touches() {
+  const hints = { library: 'Library  ·  1', downloads: 'Downloads', favorites: 'Favorites  ·  2', stats: 'Stats  ·  3', friends: 'Friends  ·  4', settings: 'Settings  ·  5' };
+  for (const b of document.querySelectorAll('.tab[data-tab]')) b.title = hints[b.dataset.tab] || '';
+  const logo = document.querySelector('.rail .logo, .logo.rise, .logo');
+  if (logo) {
+    logo.title = 'Zruxr  ·  Ctrl+K to jump anywhere';
+    logo.addEventListener('click', () => {
+      setTab('library');
+      const mark = logo.querySelector('.logo-mark');
+      if (!mark) return;
+      mark.classList.remove('spin'); void mark.getBoundingClientRect(); mark.classList.add('spin');
+    });
+  }
+})();
+
 // ---------- Sounds (tiny tones made on the spot, no files) ----------
 let audioCtx = null;
 function playSound(kind) {
@@ -1963,6 +2136,61 @@ function playSound(kind) {
 document.getElementById('optBlurAdult').addEventListener('change', (e) => { saveSettings({ blurAdult: e.target.checked }).then(() => { dlGridKey = ''; render(); }); });
 document.getElementById('optSounds').addEventListener('change', (e) => { saveSettings({ sounds: e.target.checked }); if (e.target.checked) playSound('done'); });
 document.getElementById('optDlConn').addEventListener('change', (e) => saveSettings({ dlConnections: Number(e.target.value) }));
+// ---- Real-Debrid / AllDebrid (Settings) ----
+const debridProvider = document.getElementById('debridProvider');
+function paintDebrid(st) {
+  if (!st) return;
+  if (!debridProvider.options.length) for (const p of st.providers || []) debridProvider.add(new Option(p.label, p.id));
+  document.getElementById('debridForm').hidden = !!st.connected;
+  document.getElementById('debridDisconnect').hidden = !st.connected;
+  document.getElementById('debridDesc').textContent = st.connected
+    ? `Connected to ${st.label}. Hosts that need a browser now download inside Zruxr. If ${st.label} cannot get a link, Zruxr falls back to the browser.`
+    : st.available === false
+      ? 'Secure storage is not available on this PC, so a token cannot be kept safely.'
+      : 'Have an account? Hosts that normally open in your browser then download inside Zruxr. The token is kept encrypted on this PC.';
+}
+function loadDebrid() { window.launcher.debridState().then(paintDebrid).catch(() => {}); }
+document.getElementById('debridConnect').addEventListener('click', async (e) => {
+  const input = document.getElementById('debridToken');
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  btn.textContent = 'Checking…';
+  const r = await window.launcher.debridSet(debridProvider.value, input.value);
+  btn.disabled = false;
+  btn.textContent = 'Connect';
+  if (r && r.ok) { input.value = ''; paintDebrid(r); showToast(`Connected to ${r.label}.`, 'info'); }
+  else showToast((r && r.error) || 'Could not connect.');
+});
+document.getElementById('debridDisconnect').addEventListener('click', async () => {
+  paintDebrid(await window.launcher.debridClear());
+  showToast('Disconnected.', 'info');
+});
+document.getElementById('optDlParallel').addEventListener('change', (e) => saveSettings({ dlParallel: Number(e.target.value) }));
+
+// ----- accent colour -----
+// The button and highlight colour. Text on top of it switches between dark and light so it stays readable.
+function accentInk(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  const lum = (0.2126 * ((n >> 16) & 255) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255)) / 255;
+  return lum > 0.6 ? '#0a0a0a' : '#ffffff';
+}
+function applyAccent(hex) {
+  const root = document.documentElement.style;
+  if (/^#[0-9a-f]{6}$/i.test(hex || '')) {
+    root.setProperty('--accent', hex);
+    root.setProperty('--accent-hover', hex);
+    root.setProperty('--accent-ink', accentInk(hex));
+  } else {
+    ['--accent', '--accent-hover', '--accent-ink'].forEach((p) => root.removeProperty(p));
+  }
+}
+function paintAccentOption() {
+  applyAccent(settings.accent);
+  document.getElementById('optAccent').value = /^#[0-9a-f]{6}$/i.test(settings.accent || '') ? settings.accent : (getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#f0f0f0');
+}
+document.getElementById('optAccent').addEventListener('input', (e) => applyAccent(e.target.value)); // live preview
+document.getElementById('optAccent').addEventListener('change', (e) => saveSettings({ accent: e.target.value }));
+document.getElementById('optAccentReset').addEventListener('click', () => { saveSettings({ accent: '' }); applyAccent(''); paintAccentOption(); });
 document.getElementById('optDlLimit').addEventListener('change', (e) => saveSettings({ dlLimit: Number(e.target.value) }));
 document.getElementById('backupSave').addEventListener('click', async () => {
   const res = await window.launcher.exportBackup();
@@ -1983,6 +2211,46 @@ document.getElementById('backupLoad').addEventListener('click', async () => {
 
 // ---------- What's new after an update ----------
 const WHATS_NEW = {
+  '3.3.2': [
+    'TorBox works as a download account, next to Real-Debrid and AllDebrid.',
+    'Big Picture mode (F11) with controller support: D-pad to move, A to select, B to go back.',
+    'In a game\'s Edit window: Check files, Move game, notes and a screenshots folder.',
+    'Save backups can also be copied to a folder like OneDrive. New \u201cPick for me\u201d button.',
+    'Fixed: settings changes (themes, toggles, sizes) were not saving.',
+    'New library views: Grid, List and Compact. Pick one next to the sort box.',
+    'New Custom theme: choose your own background, text and accent colours in Settings.',
+    'The big panel now uses the game\'s own art as its backdrop, and the window buttons no longer cover it.',
+    'The logo lost its dot, and themes now tint the whole panel and page.',
+    'The account picture and menu no longer touch the edges of the window.',
+    'A whole new look: a side menu, a big panel for the game you played last, rounder covers and smoother animations.',
+    'New logo and app icon, and six new themes: Ember, Ocean, Rose, Volt, Nord and Sand.',
+    'Press Ctrl+K to jump to any game, page or action.',
+    'Game save backup: pick a save folder in a game\'s Edit window and Zruxr zips it after you play.',
+    'Real-Debrid and AllDebrid: connect an account in Settings and more hosts download inside Zruxr.',
+    'Launch options, add play time and a desktop shortcut for each game.',
+    'Pause all / Resume all, downloads at once, and an accent colour picker.',
+  ],
+  '3.1.2': [
+    'This pop-up now plays after every update, with the changes from any versions you skipped.',
+  ],
+  '3.1.1': [
+    'New code box on Library and Downloads. Got a code? Type it in and something cool starts downloading.',
+  ],
+  '3.1.0': [
+    'A big animated pop-up now appears when a new version is found.',
+    'The Tools and Secret tabs were removed.',
+  ],
+  '3.0.4': [
+    'Downloads from hosts that open in your browser are spotted automatically. Press \u201cUse this file\u201d when it appears.',
+  ],
+  '3.0.3': [
+    'The Downloads page is faster and smoother, especially while a download is running.',
+  ],
+  '3.0.2': [
+    'Only Pixeldrain and FileKeeper download inside Zruxr. Other hosts open in your browser, with a pop-up that explains why.',
+    'A removed file now shows \u201cFile not found\u201d in the launcher.',
+    'FileKeeper\u2019s progress card no longer freezes on some PCs.',
+  ],
   '3.0.1': [
     'FileKeeper downloads now start by themselves. A small card shows the steps and the window only pops up if you are needed.',
     'Covers: titles with \u201cFree Download\u201d in the name now find their art, and games with none get a clean made-up cover.',
@@ -1997,23 +2265,26 @@ const WHATS_NEW = {
     'Ctrl+K search, right-click menu, Collections, and backup and restore.',
   ],
 };
+const versionParts = (s) => String(s || '').split('.').map((x) => parseInt(x, 10) || 0);
+function compareVersions(a, b) {
+  const x = versionParts(a), y = versionParts(b);
+  for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0);
+  return 0;
+}
+// Runs once after Zruxr was updated (the first start of a new version). Plays the big animated pop-up
+// with what changed. Someone who skipped versions sees the changes of every version they missed.
 function maybeShowWhatsNew() {
   const v = appInfo && appInfo.version;
   if (!v) return false;
   const seen = settings.lastSeenVersion || '';
   if (seen === v) return false;
+  if (document.querySelector('dialog[open]') || locked !== false) return false; // try again next start
   saveSettings({ lastSeenVersion: v });
-  if (!seen && settings.welcomeSeen === false) return false; // a brand new install: nothing to catch up on
-  const list = WHATS_NEW[v];
-  if (!list) return false;
-  document.getElementById('whatsVer').textContent = 'Zruxr ' + v;
-  const ul = document.getElementById('whatsList');
-  ul.replaceChildren(...list.map((t) => make('li', '', t)));
-  const dlg = document.getElementById('whatsDialog');
-  if (!document.querySelector('dialog[open]') && locked === false) { dlg.showModal(); saveSettings({ toolsAnnounced: true }); return true; }
-  return false;
+  const missed = seen ? Object.keys(WHATS_NEW).filter((k) => compareVersions(k, seen) > 0 && compareVersions(k, v) <= 0).sort((p, q) => compareVersions(q, p)) : [v];
+  const items = missed.flatMap((k) => WHATS_NEW[k] || []).slice(0, 7);
+  showUpdated(v, items);
+  return true;
 }
-document.getElementById('whatsOk').addEventListener('click', () => document.getElementById('whatsDialog').close());
 
 // ---------- Startup: game cards that follow the mouse ----------
 // Covers of the player's games float in behind the logo. With fewer than 8 games, well known titles fill in.
@@ -2134,8 +2405,7 @@ async function boot() {
   });
 
   try { settings = await window.launcher.getSettings(); } catch {}
-  loadTools();
-  document.getElementById('toolsNew').hidden = !!settings.toolsSeen;
+  applyAccent(settings.accent);
   if (settings.showDiscover !== false) loadDiscover(false); // runs in the background, never delays startup
   applySettings();
   window.launcher.getAppInfo().then((info) => { appInfo = info; if (tab === 'settings') renderSettings(); }).catch(() => {});
@@ -2158,7 +2428,6 @@ async function boot() {
     render();
     setTimeout(showWelcome, 700);
     setTimeout(maybeShowWhatsNew, 1100);
-    maybeAnnounceTools();
     return;
   }
 
@@ -2193,7 +2462,6 @@ async function boot() {
   setTimeout(() => { animateCards = false; }, 1800);
   setTimeout(showWelcome, 900);
   setTimeout(maybeShowWhatsNew, 1300);
-  maybeAnnounceTools();
 }
 
 // ---------- Downloads: games from the user's sources, on the home page ----------
@@ -2275,7 +2543,7 @@ function updateDownloads() {
   const wanted = settings.showDownloads !== false;
   // Library page: explain how to download games until the user has added a source (or said "Not now")
   document.getElementById('sourcePromo').hidden = !(tab === 'library' && sourcesReady && sourceList.length === 0 && !settings.promoDismissed);
-  const available = (hasItems && wanted) || downloadList.length > 0; // a download you started (like the Secret one) always shows
+  const available = (hasItems && wanted) || downloadList.length > 0; // a download you started always shows
 
   const dlTabBtn = document.getElementById('dlTab');
   const wasHidden = dlTabBtn.hidden;
@@ -2509,6 +2777,18 @@ function renderDlActive() {
     const total = live.reduce((n, d) => n + (d.speed || 0), 0);
     head.append(make('span', 'dl-active-total', `${live.length} downloading · ${bytesText(total) || '0 B'}/s total`));
   }
+  if (list.some((d) => (d.status === 'downloading' || d.status === 'queued') && d.via !== 'browser')) {
+    const pa = make('button', 'link', 'Pause all');
+    pa.type = 'button';
+    pa.addEventListener('click', () => window.launcher.downloadPauseAll());
+    head.append(pa);
+  }
+  if (list.some((d) => d.status === 'paused')) {
+    const ra = make('button', 'link', 'Resume all');
+    ra.type = 'button';
+    ra.addEventListener('click', () => window.launcher.downloadResumeAll());
+    head.append(ra);
+  }
   if (list.some((d) => d.status === 'done' || d.status === 'error')) {
     const clear = make('button', 'link', 'Clear finished');
     clear.type = 'button';
@@ -2577,26 +2857,45 @@ function sizeMB(t) {
   if (!m) return null;
   return parseFloat(m[1].replace(',', '.')) * { KB: 1 / 1024, MB: 1, GB: 1024, TB: 1048576 }[m[2].toUpperCase()];
 }
-function looksLikeGame(i) {
+function looksLikeGameRaw(i) {
   if (JUNK_RE.test(i.title)) return false;
   if (/\.(txt|nfo|jpg|png|pdf|mp3|flac|srt|json|xml)$/i.test(i.title)) return false;
   const mb = sizeMB(i.size);
   return mb === null || mb >= 20; // tiny files (under 20 MB) are not games; small indie games are kept
 }
+// Work out each game's lower-case title, size, date and "is it a game" once, not on every redraw.
+const itemMeta = new WeakMap();
+function metaOf(i) {
+  let m = itemMeta.get(i);
+  if (!m) {
+    const t = Date.parse(i.date || '');
+    m = { game: looksLikeGameRaw(i), lower: String(i.title || '').toLowerCase(), mb: sizeMB(i.size), ts: Number.isNaN(t) ? null : t };
+    itemMeta.set(i, m);
+  }
+  return m;
+}
+function looksLikeGame(i) { return metaOf(i).game; }
 
+// The filtered list is remembered while nothing it depends on changes. Download progress redraws the
+// page several times a second, and filtering thousands of games each time made everything sluggish.
+let fiItems = null, fiKey = '', fiVal = [];
 function filteredItems() {
   const q = dlQuery.trim().toLowerCase();
+  const key = [dlSource, dlSect, q, dlSort, dlSect === 'wish' ? (settings.wishlist || []).join('|') : ''].join('\n');
+  if (fiItems === sourceItems && fiKey === key) return fiVal;
   const list = sourceItems.filter(
-    (i) => looksLikeGame(i) && (dlSource === 'all' || i.sourceId === dlSource) && (dlSect === 'all' || (dlSect === 'wish' ? isWished(i) : (i.sections || []).includes(dlSect))) && (!q || i.title.toLowerCase().includes(q))
+    (i) => metaOf(i).game && (dlSource === 'all' || i.sourceId === dlSource) && (dlSect === 'all' || (dlSect === 'wish' ? isWished(i) : (i.sections || []).includes(dlSect))) && (!q || metaOf(i).lower.includes(q))
   );
-  return sortItems(list);
+  fiItems = sourceItems; fiKey = key; fiVal = sortItems(list);
+  return fiVal;
 }
 
 // Sorting for the Downloads page. "default" keeps the order the sources listed the games in.
 // Games with no size or date known always go to the end, whichever way it is sorted.
 let dlSort = 'default';
 try { dlSort = localStorage.getItem('zruxr.dlSort2') || 'default'; } catch {}
-const dlByName = (a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base', numeric: true });
+const dlCollator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true }); // far faster than localeCompare
+const dlByName = (a, b) => dlCollator.compare(a.title, b.title);
 function sortItems(list) {
   if (dlSort === 'default' || dlSort === 'source') return list;
   const out = [...list];
@@ -2607,8 +2906,8 @@ function sortItems(list) {
     if (y === null) return -1;
     return x === y ? dlByName(a, b) : (x - y) * dir;
   };
-  const size = (i) => sizeMB(i.size);
-  const date = (i) => { const t = Date.parse(i.date || ''); return Number.isNaN(t) ? null : t; };
+  const size = (i) => metaOf(i).mb;
+  const date = (i) => metaOf(i).ts;
   if (dlSort === 'az') out.sort(dlByName);
   else if (dlSort === 'za') out.sort((a, b) => dlByName(b, a));
   else if (dlSort === 'big') out.sort(withKey(size, -1));
@@ -2698,7 +2997,7 @@ const hostPill = document.getElementById('hostPill');
 const hostPillTitle = document.getElementById('hostPillTitle');
 const hostPillStep = document.getElementById('hostPillStep');
 let hostPillId = null, hostPillTimer = null;
-const PILL_STEPS = { open: 'Opening FileKeeper…', click: 'Starting your download…' };
+const PILL_STEPS = { open: 'Opening FileKeeper…', wait: 'Waiting for the annoying ass 5 second thing…', click: 'Starting your download…' };
 function hidePill() {
   clearTimeout(hostPillTimer);
   hostPill.classList.remove('show');
@@ -2724,6 +3023,48 @@ window.launcher.onHostWaitEnd((p) => {
   } else { hostPillId = null; hidePill(); }
 });
 document.getElementById('hostPillCancel').addEventListener('click', () => { if (hostPillId) window.launcher.hostClose(hostPillId); });
+
+// ----- hosts with bot protection: send the person to their own browser -----
+const extDialog = document.getElementById('extDialog');
+let extId = null, extOpened = false, extFound = false;
+function paintExt() {
+  document.getElementById('extGo').textContent = extOpened ? 'Open again' : 'Open in browser';
+  document.getElementById('extGo').classList.toggle('primary', !extOpened);
+  document.getElementById('extGo').classList.toggle('ghost', extOpened);
+  document.getElementById('extAdopt').classList.toggle('primary', extOpened);
+  document.getElementById('extAdopt').classList.toggle('ghost', !extOpened);
+  document.getElementById('extWaiting').hidden = !extOpened || extFound;
+  document.getElementById('extFound').hidden = !extFound;
+  if (extFound) { document.getElementById('extGo').classList.replace('primary', 'ghost'); document.getElementById('extAdopt').classList.replace('primary', 'ghost'); }
+}
+window.launcher.onHostFound((p) => {
+  if (!extId || p.id !== extId) return;
+  extFound = true;
+  document.getElementById('extFoundName').textContent = p.name;
+  document.getElementById('extFoundSize').textContent = bytesText(p.size);
+  paintExt();
+});
+document.getElementById('extUse').addEventListener('click', async () => {
+  if (!extId) return;
+  try { if (await window.launcher.hostUseFound(extId)) { extId = null; extFound = false; extDialog.close(); } else { extFound = false; paintExt(); showToast('That file is gone. Pick it by hand with "I downloaded it".'); } } catch (err) { showToast(cleanIpcError(err)); }
+});
+window.launcher.onHostExternal((p) => {
+  extId = p.id; extOpened = false; extFound = false;
+  document.getElementById('extHost').textContent = p.host || 'This host';
+  document.getElementById('extTitle').textContent = String(p.title || '').replace(/[\[(].*?[\])]/g, ' ').replace(/\s+/g, ' ').trim();
+  paintExt();
+  if (!extDialog.open) extDialog.showModal();
+});
+document.getElementById('extGo').addEventListener('click', async () => {
+  if (!extId) return;
+  try { await window.launcher.hostBrowser(extId); extOpened = true; paintExt(); } catch (err) { showToast(cleanIpcError(err)); }
+});
+document.getElementById('extAdopt').addEventListener('click', async () => {
+  if (!extId) return;
+  try { if (await window.launcher.hostAdopt(extId)) { extId = null; extDialog.close(); } } catch (err) { showToast(cleanIpcError(err)); }
+});
+document.getElementById('extCancel').addEventListener('click', () => { if (extId) window.launcher.hostClose(extId); extId = null; extDialog.close(); });
+extDialog.addEventListener('cancel', () => { if (extId) window.launcher.hostClose(extId); extId = null; });
 window.launcher.onHostOpen((p) => {
   hostPanelId = p.id;
   const L = p.layout || {};
@@ -2785,7 +3126,9 @@ function askSaveLocation(item) {
 
     // which host to download from (best one is pre-selected; a host with a known problem is marked)
     const hosts = Array.isArray(item.hosts) ? item.hosts : [];
-    let hostIndex = hosts.length ? Math.max(0, hosts.findIndex((h) => !h.issue)) : undefined;
+    // Prefer a host that downloads inside Zruxr (Pixeldrain, FileKeeper) over one that sends you to your browser.
+    const goodFirst = hosts.findIndex((h) => !h.issue && !h.external);
+    let hostIndex = hosts.length ? Math.max(0, goodFirst >= 0 ? goodFirst : hosts.findIndex((h) => !h.issue)) : undefined;
     const hostsWrap = document.getElementById('saveHosts');
     const browserNote = document.getElementById('saveBrowserNote');
     const renderHosts = () => {
@@ -2797,14 +3140,17 @@ function askSaveLocation(item) {
         b.setAttribute('role', 'radio');
         b.setAttribute('aria-checked', String(i === hostIndex));
         if (h.issue) b.append(make('span', 'opt-note', `(${h.issue})`));
-        b.title = h.via === 'direct' ? 'Downloads automatically' : 'Opens the host\'s page here so you can finish its check';
+        b.title = h.via === 'direct' ? 'Downloads automatically' : h.external ? 'Opens in your web browser (this host has bot protection)' : 'Starts by itself';
         b.addEventListener('click', () => { hostIndex = i; renderHosts(); });
         hostsWrap.append(b);
       });
       const via = hosts.length ? hosts[hostIndex].via : item.via;
       browserNote.hidden = via !== 'browser';
       const hint = hosts.length && hosts[hostIndex].hint;
-      browserNote.textContent = (hint ? hint + ' ' : "Press Download on the page and wait. ");
+      const ext = hosts.length ? !!hosts[hostIndex].external : false;
+      browserNote.textContent = ext
+        ? 'This host has bot protection, so it opens in your web browser. Download the file there, then come back and press "I downloaded it".'
+        : (hint ? hint + ' ' : 'Press Download on the page and wait. ');
     };
     renderHosts();
     render();
@@ -3523,6 +3869,7 @@ document.getElementById('dlBackBtn').addEventListener('click', () => {
   window.scrollTo({ top: 0 });
 });
 
+let shelfFor = { list: null, games: null, wish: '', val: [] };
 function renderDlGrid() {
   paintDlBack();
   if (dlDetailId !== null) {
@@ -3531,7 +3878,12 @@ function renderDlGrid() {
     if (it && old && old.dataset.sig !== sigFor(it)) old.replaceWith(bigButton(it));
   }
   const all = filteredItems();
-  const shelves = dlSort === 'default' && dlSect === 'all' && dlSource === 'all' && !dlQuery.trim() ? buildShelves(all) : [];
+  let shelves = [];
+  if (dlSort === 'default' && dlSect === 'all' && dlSource === 'all' && !dlQuery.trim()) {
+    const sk = (settings.wishlist || []).join('|');
+    if (shelfFor.list !== all || shelfFor.games !== games || shelfFor.wish !== sk) shelfFor = { list: all, games, wish: sk, val: buildShelves(all) };
+    shelves = shelfFor.val;
+  }
   dlShelvesEl.hidden = !shelves.length;
   dlGridEl.hidden = shelves.length > 0;
   if (shelves.length) {
@@ -3575,7 +3927,11 @@ dlSortEl.addEventListener('change', () => {
   try { localStorage.setItem('zruxr.dlSort2', dlSort); } catch {}
   dlLimit = 24; dlGridKey = ''; renderDlGrid();
 });
-dlSearch.addEventListener('input', () => { dlQuery = dlSearch.value; dlLimit = 24; dlGridKey = ''; renderDlGrid(); });
+let dlSearchTimer = null;
+dlSearch.addEventListener('input', () => {
+  clearTimeout(dlSearchTimer);
+  dlSearchTimer = setTimeout(() => { dlQuery = dlSearch.value; dlLimit = 24; dlGridKey = ''; renderDlGrid(); }, 120); // wait for a pause in typing
+});
 dlMoreBtn.addEventListener('click', () => { dlLimit += 24; dlGridKey = ''; renderDlGrid(); });
 document.getElementById('dlHide').addEventListener('click', async () => {
   settings = await window.launcher.setSettings({ showDownloads: false });
@@ -3746,6 +4102,7 @@ window.launcher.onDownloads((list) => {
   const prevList = downloadList;
   downloadList = list;
   if (typeof histDialog !== 'undefined' && histDialog.open) renderHistory();
+  if (extId && !list.some((d) => d.id === extId && d.status === 'waiting')) { extId = null; if (extDialog.open) extDialog.close(); }
   maybeShowTorrent(prevList, list);
   if (list.some((d) => d.status === 'done' && prevList.some((x) => x.id === d.id && x.status !== 'done'))) playSound('done');
   if (typeof paintHero === 'function' && typeof games !== 'undefined') paintHero(games, tab === 'favorites');
@@ -3767,6 +4124,7 @@ let updateAnnounced = ''; // version whose "new version" message was already dis
 function showUpdate(u) {
   updateState = u;
   renderUpdateSetting();
+  updPopup(u);
   // A new version was found: say so straight away (not only once it has finished downloading).
   if (!u || (u.status !== 'downloading' && u.status !== 'ready') || !u.version) {
     updateBar.hidden = true;
@@ -3781,6 +4139,95 @@ function showUpdate(u) {
   updateNowBtn.hidden = !ready;
   updateBar.hidden = updateDismissed;
 }
+// ----- the big "new version" pop-up -----
+// Shown once when a version is found and once more when it is ready to install. "Later" leaves the small bar.
+const updDialog = document.getElementById('updDialog');
+const updSeen = new Set(); // "version:stage" pop-ups that were already shown
+let updRetry = null;
+function buildUpdTape() {
+  const tape = document.getElementById('updTape');
+  if (tape.childElementCount) return;
+  ['NEW VERSION / UPDATE / NEW VERSION / UPDATE / ', 'UPDATE / NEW VERSION / UPDATE / NEW VERSION / '].forEach((t, i) => {
+    const row = make('div', 'upd-row' + (i ? ' rev' : ''));
+    row.append(make('span', '', t.repeat(4)), make('span', '', t.repeat(4)));
+    tape.append(row);
+  });
+}
+function buildUpdDigits(version) {
+  const box = document.getElementById('updDigits');
+  if (box.dataset.ver === version) return;
+  box.dataset.ver = version;
+  box.replaceChildren();
+  let n = 0;
+  for (const ch of String(version).replace(/[^0-9.]/g, '')) {
+    if (ch === '.') { box.append(make('span', 'ud-dot', '.')); continue; }
+    const col = make('span', 'ud-col');
+    for (let k = 0; k < 20; k++) col.append(make('span', '', String(k % 10)));
+    col.style.setProperty('--n', String(Number(ch) + 10));
+    const cell = make('span', 'ud-cell');
+    cell.style.setProperty('--d', `${n++ * 0.18}s`);
+    cell.append(col);
+    box.append(cell);
+  }
+}
+function paintUpd(u) {
+  const ready = u.status === 'ready';
+  const pct = ready ? 100 : Math.max(0, Math.min(100, Math.round(u.percent || 0)));
+  document.getElementById('updKicker').textContent = ready ? 'Ready to go' : 'New version found';
+  document.getElementById('updLine').textContent = ready ? 'Downloaded. One restart and you are on it.' : 'Zruxr just got an update. Grabbing it now.';
+  document.getElementById('updFill').style.width = pct + '%';
+  document.getElementById('updMeter').classList.toggle('done', ready);
+  document.getElementById('updStatus').textContent = ready ? 'Zruxr closes and opens again by itself. Your games and settings stay put.' : `Downloading… ${pct}%`;
+  document.getElementById('updGo').hidden = !ready;
+  if (ready && updDialog.open) document.getElementById('updGo').focus();
+}
+function updPopup(u) {
+  if (!u || !u.version || (u.status !== 'downloading' && u.status !== 'ready')) return;
+  if (updDialog.classList.contains('mode-done')) return; // the "you were updated" pop-up is open
+  const key = `${u.version}:${u.status}`;
+  if (updDialog.open) { updSeen.add(key); paintUpd(u); return; }
+  if (updSeen.has(key)) return;
+  // wait for the start-up animation and any other pop-up (welcome, what's new) to finish
+  if (!document.body.classList.contains('ready') || document.querySelector('dialog[open]')) {
+    clearTimeout(updRetry);
+    updRetry = setTimeout(() => updPopup(updateState), 2500);
+    return;
+  }
+  updSeen.add(key);
+  buildUpdTape();
+  buildUpdDigits(u.version);
+  paintUpd(u);
+  const go = document.getElementById('updGo');
+  go.disabled = false; go.textContent = 'Restart & update';
+  updDialog.classList.remove('go');
+  updDialog.showModal();
+  void updDialog.offsetWidth;
+  updDialog.classList.add('go'); // starts the animation
+}
+function showUpdated(version, items) {
+  buildUpdTape();
+  buildUpdDigits(version);
+  updDialog.classList.add('mode-done');
+  document.getElementById('updDone').hidden = false;
+  document.getElementById('updKicker').textContent = 'Updated';
+  document.getElementById('updLine').textContent = items.length ? `You are on Zruxr ${version}. Here is what is new.` : `You are on Zruxr ${version}, the latest version.`;
+  const ul = document.getElementById('updList');
+  ul.replaceChildren(...items.map((t) => make('li', '', t)));
+  ul.hidden = !items.length;
+  updDialog.classList.remove('go');
+  updDialog.showModal();
+  void updDialog.offsetWidth;
+  updDialog.classList.add('go');
+  document.getElementById('updDone').focus();
+}
+document.getElementById('updDone').addEventListener('click', () => updDialog.close());
+updDialog.addEventListener('close', () => { updDialog.classList.remove('mode-done'); document.getElementById('updDone').hidden = true; });
+document.getElementById('updLater').addEventListener('click', () => updDialog.close());
+document.getElementById('updGo').addEventListener('click', (e) => {
+  e.currentTarget.disabled = true;
+  e.currentTarget.textContent = 'Restarting…';
+  window.launcher.installUpdate();
+});
 function renderUpdateSetting() {
   const desc = document.getElementById('updateDesc');
   const btn = document.getElementById('checkUpdate');

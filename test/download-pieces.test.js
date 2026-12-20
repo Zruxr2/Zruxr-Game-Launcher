@@ -39,7 +39,7 @@ async function runOne(buf, opts) {
   const pushes = [];
   const api = sources.init({
     send: (ch, p) => { if (ch === 'downloads:changed') pushes.push(p); }, dataDir: () => dir, getDownloadDir: () => dir,
-    getSimpleHost: () => true, getSecretLink: () => null, getTool: async () => null, setDownloadDir() {}, allowPath() {},
+    getSimpleHost: () => true, setDownloadDir() {}, allowPath() {},
     addGame: async () => 'x', getGame: () => null, getWindow: () => null, findCover: async () => null, searchSteam: async () => null,
     coverUrlsFor: async () => [], downloadFirstImage: async () => null, coversDir: () => dir, computeTint: async () => null,
   });
@@ -82,7 +82,7 @@ test('pausing and resuming carries on without redoing finished pieces', async ()
   const pushes = [];
   const api = sources.init({
     send: (ch, p) => { if (ch === 'downloads:changed') pushes.push(p); }, dataDir: () => dir, getDownloadDir: () => dir,
-    getSimpleHost: () => true, getSecretLink: () => null, getTool: async () => null, setDownloadDir() {}, allowPath() {},
+    getSimpleHost: () => true, setDownloadDir() {}, allowPath() {},
     addGame: async () => 'x', getGame: () => null, getWindow: () => null, findCover: async () => null, searchSteam: async () => null,
     coverUrlsFor: async () => [], downloadFirstImage: async () => null, coversDir: () => dir, computeTint: async () => null,
   });
@@ -101,4 +101,20 @@ test('pausing and resuming carries on without redoing finished pieces', async ()
   assert.ok(fs.readFileSync(last().filePath).equals(BIG));
   assert.ok(seen.length - before <= 5 + 1, 'did not start over: ' + (seen.length - before));
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('renderer.js has no two top-level functions with the same name (the later one silently wins)', () => {
+  const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'renderer', 'renderer.js'), 'utf8');
+  const seen = new Map();
+  for (const m of src.matchAll(/^(?:async\s+)?function\s+([A-Za-z0-9_$]+)\s*\(/gm)) seen.set(m[1], (seen.get(m[1]) || 0) + 1);
+  const dupes = [...seen].filter(([, n]) => n > 1).map(([k]) => k);
+  assert.deepEqual(dupes, []);
+});
+
+// A settings write that calls itself would overflow the stack and break every settings change.
+test('writeSettings does not call itself', () => {
+  const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'main.js'), 'utf8');
+  const body = src.slice(src.indexOf('function writeSettings(next) {'), src.indexOf('\n}\n', src.indexOf('function writeSettings(next) {')));
+  assert.ok(!/\bwriteSettings\(/.test(body.replace('function writeSettings(', '')), 'writeSettings must write the file, not call itself');
+  assert.match(body, /writeFileAtomic\(settingsFile\(\)/);
 });
