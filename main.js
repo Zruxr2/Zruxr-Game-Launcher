@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, protocol, net, nativeImage, Tray, Menu, Notification } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, protocol, net, nativeImage, Tray, Menu, Notification, safeStorage } = require('electron');
 const { spawn, execFile } = require('child_process');
 const path = require('path');
 const fs = require('fs');
@@ -8,8 +8,6 @@ const cloud = require('./cloud');
 const scanner = require('./scanner');
 const { rankExes } = require('./exe-pick');
 const updater = require('./updater');
-const secretMod = require('./secret');
-const toolsMod = require('./tools');
 const backupMod = require('./backup');
 const { createDiscover } = require('./discover');
 const sources = require('./sources');
@@ -17,11 +15,21 @@ const { diagnose } = require('./diagnose');
 const gameInfo = require('./game-info');
 const { uninstallTarget, legacyUninstallTarget, writeFileAtomic, makeThrottle } = require('./install-utils');
 
+// Keep pages running even when Windows thinks they are covered or in the background: the quiet FileKeeper page is
+// only one pixel inside the window, and a paused page means its countdown never finishes.
+app.commandLine.appendSwitch('disable-renderer-backgrounding');
+app.commandLine.appendSwitch('disable-background-timer-throttling');
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+
 // ---------- Security: only trust paths the user picked in our own dialogs ----------
 // The renderer could be tricked (e.g. by an XSS bug) into asking us to run or copy
 // any file on the PC. So game/cover paths are only accepted if they came from a
 // file dialog opened by this main process.
 const pickedPaths = new Set();
+const savebackup = require('./savebackup');
+const gamefiles = require('./gamefiles');
+const debridLib = require('./debrid');
 const isPicked = (p) => typeof p === 'string' && pickedPaths.has(p);
 const LAUNCHABLE_EXTS = new Set(['.exe', '.bat', '.cmd']);
 const QUICK_EXIT_SECONDS = 20; // a game that ends sooner than this probably didn't really start
@@ -48,16 +56,28 @@ function saveLibrary(games) {
 
 // ---------- Settings ----------
 // Title-bar colours per theme (the window controls sit on top of this bar).
+const HEX = /^#[0-9a-f]{6}$/i;
 const THEME_BARS = {
   dark: ['#090909', '#8c8c8c'],
   midnight: ['#070b14', '#8191b0'],
+  custom: ['#0e0e12', '#9a9aa6'], // replaced by the person's own colours (see applyThemeBar)
   violet: ['#0b0713', '#9a8cb5'],
   crimson: ['#0d0707', '#b09090'],
   forest: ['#070d09', '#86a091'],
   light: ['#f5f5f7', '#62626e'],
+  ember: ['#0e0907', '#b39a85'],
+  ocean: ['#05100f', '#80a8a5'],
+  rose: ['#100810', '#b891b0'],
+  volt: ['#0b0c0a', '#9ba184'],
+  nord: ['#1e222a', '#9aa5b8'],
+  sand: ['#f3eee4', '#6e6250'],
 };
 function applyThemeBar(name) {
-  const bar = THEME_BARS[name] || THEME_BARS.dark;
+  let bar = THEME_BARS[name] || THEME_BARS.dark;
+  if (name === 'custom') {
+    const ct = loadSettings().customTheme;
+    if (ct && HEX.test(ct.bg) && HEX.test(ct.text)) bar = [ct.bg, ct.text];
+  }
   try {
     if (win && !win.isDestroyed()) {
       win.setBackgroundColor(bar[0]);
@@ -67,14 +87,22 @@ function applyThemeBar(name) {
 }
 
 const settingsFile = () => path.join(dataDir(), 'settings.json');
-const DEFAULT_SETTINGS = { cardSize: 'medium', startupAnimation: true, splashTrail: true, startWithWindows: false, sort: 'name', showDiscover: true, showDownloads: true, promoDismissed: false, downloadDir: '', theme: 'dark', closeToTray: true, notifyFriends: true, simpleHost: true, showHostWindow: false, toolsSeen: false, toolsAnnounced: false, collections: [], sounds: true, lastSeenVersion: '', dlLimit: 0, dlConnections: 4, blurAdult: true, wishlist: [] };
+const DEFAULT_SETTINGS = { cardSize: 'medium', startupAnimation: true, splashTrail: true, startWithWindows: false, sort: 'name', showDiscover: true, showDownloads: true, promoDismissed: false, downloadDir: '', theme: 'dark', closeToTray: true, notifyFriends: true, simpleHost: true, showHostWindow: false, collections: [], sounds: true, lastSeenVersion: '', dlLimit: 0, dlConnections: 4, dlParallel: 3, blurAdult: true, wishlist: [] };
 
+// Settings are read from disk once and kept in memory; every write below updates the copy. (loadSettings()
+// is called all over the place, and reading + parsing the file each time made slow disks and antivirus stutter.)
+let settingsCache = null;
 function loadSettings() {
-  try {
-    return { ...DEFAULT_SETTINGS, ...JSON.parse(fs.readFileSync(settingsFile(), 'utf8')) };
-  } catch {
-    return { ...DEFAULT_SETTINGS };
+  if (!settingsCache) {
+    try { settingsCache = { ...DEFAULT_SETTINGS, ...JSON.parse(fs.readFileSync(settingsFile(), 'utf8')) }; }
+    catch { settingsCache = { ...DEFAULT_SETTINGS }; }
   }
+  return structuredClone(settingsCache); // callers change what they get, so they get their own copy
+}
+function writeSettings(next) {
+  settingsCache = { ...DEFAULT_SETTINGS, ...next };
+  fs.mkdirSync(dataDir(), { recursive: true });
+  writeFileAtomic(settingsFile(), JSON.stringify(settingsCache, null, 2));
 }
 
 function applyStartWithWindows(on) {
@@ -96,7 +124,6 @@ function dayKey(date = new Date()) {
   return `${date.getFullYear()}-${m}-${d}`;
 }
 
-const secret = secretMod.create({ file: path.join(__dirname, 'secret-link.json') });
 const running = new Map(); // id -> { child, startedAt }
 const findingCover = new Set(); // ids currently being looked up
 let sourcesApi = null;
@@ -229,6 +256,7 @@ function recordSession(id) {
   scheduleSync();
   reportPresence(name); // tell friends the game was closed
   shareLibrary();
+  autoBackupSaves(id);
 }
 
 // ---------- Friends: presence ----------
@@ -266,6 +294,16 @@ setInterval(() => {
   for (const id of running.keys()) addPlayTime(id, { final: false });
 }, 60 * 1000);
 
+// "Launch options" a person typed for one game, split into separate arguments (double quotes keep spaces together).
+// They are passed straight to the program (no shell), so characters like & or | have no special meaning.
+function splitArgs(text) {
+  const out = [];
+  const re = /"([^"]*)"|(\S+)/g;
+  let m;
+  while ((m = re.exec(String(text || ''))) && out.length < 20) out.push((m[1] !== undefined ? m[1] : m[2]).replace(/[\u0000-\u001f]/g, '').slice(0, 300));
+  return out.filter(Boolean);
+}
+
 function launchGame(id) {
   if (running.has(id)) return { ok: false, error: 'Game is already running.' };
   const game = loadLibrary().find((g) => g.id === id);
@@ -289,7 +327,7 @@ function launchGame(id) {
     if (ext === '.bat' || ext === '.cmd') {
       child = spawn('cmd.exe', ['/c', game.path], opts);
     } else {
-      child = spawn(game.path, [], opts);
+      child = spawn(game.path, splitArgs(game.launchArgs), opts);
     }
     const entry = { child, startedAt, counted: 0, stopped: false };
     running.set(id, entry);
@@ -835,7 +873,7 @@ ipcMain.handle('discover:open', (_e, id) => {
   return true;
 });
 
-ipcMain.handle('game:update', async (_e, { id, name, path: gamePath, coverSrc, resetCover } = {}) => {
+ipcMain.handle('game:update', async (_e, { id, name, path: gamePath, coverSrc, resetCover, launchArgs, addMinutes, notes } = {}) => {
   // Reject any file path that didn't come from our own file dialogs. The game's own current path is
   // fine (editing only the name or cover sends it back unchanged, also after a restart).
   const current = loadLibrary().find((g) => g.id === id);
@@ -847,6 +885,26 @@ ipcMain.handle('game:update', async (_e, { id, name, path: gamePath, coverSrc, r
   const games = loadLibrary();
   const game = games.find((g) => g.id === id);
   if (!game) return withStatus(games);
+
+  if (typeof launchArgs === 'string') {
+    const clean = launchArgs.replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 400);
+    if (clean) game.launchArgs = clean; else delete game.launchArgs;
+  }
+  if (typeof notes === 'string') {
+    const clean = notes.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, ' ').trim().slice(0, 600);
+    if (clean) game.notes = clean; else delete game.notes;
+  }
+  // "Add play time": adds a manual session (for time played elsewhere). Only adding is allowed, because
+  // signed-in play time is merged by what was added, so subtracting would not stick.
+  const addSec = Math.round(Number(addMinutes) * 60);
+  if (Number.isFinite(addSec) && addSec > 0 && addSec <= 6000 * 60) {
+    game.playTimeSeconds = (game.playTimeSeconds || 0) + addSec;
+    game.sessions = (Array.isArray(game.sessions) ? game.sessions : []).concat({ at: new Date().toISOString(), seconds: addSec }).slice(-30);
+    game.daily = game.daily || {};
+    game.daily[dayKey()] = (game.daily[dayKey()] || 0) + addSec;
+    if (!game.lastPlayed) game.lastPlayed = new Date().toISOString();
+    scheduleSync();
+  }
 
   let refetch = false;
   let renamedFrom = null;
@@ -965,6 +1023,171 @@ ipcMain.handle('game:stop', (_e, id) => {
   return true;
 });
 
+// A desktop shortcut that starts the game THROUGH Zruxr (so play time still counts), not the .exe directly.
+ipcMain.handle('game:shortcut', (_e, id) => {
+  if (process.platform !== 'win32') return { ok: false, error: 'Shortcuts can only be made on Windows.' };
+  const game = loadLibrary().find((g) => g.id === id);
+  if (!game || !/^[A-Za-z0-9_-]{1,80}$/.test(String(game.id))) return { ok: false, error: 'Game not found.' };
+  const name = String(game.name || 'Game').replace(/[<>:"/\\|?*\u0000-\u001f]/g, '').trim().slice(0, 80) || 'Game';
+  const file = path.join(app.getPath('desktop'), `${name}.lnk`);
+  const args = `${app.isPackaged ? '' : `"${app.getAppPath()}" `}--play=${game.id}`;
+  const ok = shell.writeShortcutLink(file, 'create', { target: process.execPath, args, cwd: path.dirname(process.execPath), icon: game.path && fs.existsSync(game.path) ? game.path : process.execPath, iconIndex: 0, description: `Play ${name} with Zruxr` });
+  return ok ? { ok: true, path: file } : { ok: false, error: 'Windows would not let Zruxr create the shortcut.' };
+});
+
+// ---------- Real-Debrid / AllDebrid ----------
+const debrid = debridLib.create({ file: path.join(dataDir(), 'debrid.json'), safeStorage });
+ipcMain.handle('debrid:state', () => ({ ...debrid.state(), providers: debrid.providers() }));
+ipcMain.handle('debrid:set', async (_e, provider, token) => {
+  try { await debrid.set(String(provider), String(token)); return { ok: true, ...debrid.state(), providers: debrid.providers() }; }
+  catch (e) { return { ok: false, error: e.message }; }
+});
+ipcMain.handle('debrid:clear', () => ({ ok: true, ...debrid.clear(), providers: debrid.providers() }));
+
+// ---------- Game save backups ----------
+// Each game can have one "save folder" (picked by the person). Zruxr zips it into its own data folder.
+const saveBackupDir = (id) => path.join(dataDir(), 'save-backups', String(id).replace(/[^A-Za-z0-9_-]/g, '_'));
+// Optional: also put a copy of each new backup in a folder the person picked (OneDrive, Dropbox, a USB stick ...).
+function copyBackupOut(g, id, result) {
+  try {
+    const dir = loadSettings().backupCopyDir;
+    if (!dir || !result || !result.name || !path.isAbsolute(dir) || !fs.existsSync(dir)) return;
+    const safeName = String(g.name || id).replace(/[\\/:*?"<>|]/g, '_').slice(0, 80) || 'game';
+    const to = path.join(dir, 'Zruxr saves', safeName);
+    fs.mkdirSync(to, { recursive: true });
+    fs.copyFileSync(path.join(saveBackupDir(id), result.name), path.join(to, result.name));
+    const old = fs.readdirSync(to).filter((n) => savebackup.NAME_RE.test(n)).sort().reverse().slice(savebackup.KEEP);
+    for (const n of old) { try { fs.unlinkSync(path.join(to, n)); } catch {} }
+  } catch (e) { console.warn('backup copy failed:', e.message); }
+}
+function autoBackupSaves(id) {
+  try {
+    const g = loadLibrary().find((x) => x.id === id);
+    if (!g || !g.saveDir || !fs.existsSync(g.saveDir)) return;
+    setTimeout(() => { try { copyBackupOut(g, id, savebackup.backup(g.saveDir, saveBackupDir(id), 'auto')); } catch (e) { console.warn('save backup failed:', e.message); } }, 3000); // let the game finish writing
+  } catch {}
+}
+function saveState(id) {
+  const g = loadLibrary().find((x) => x.id === id);
+  if (!g) return { ok: false, error: 'Game not found.' };
+  return { ok: true, dir: g.saveDir || '', exists: !!(g.saveDir && fs.existsSync(g.saveDir)), backups: savebackup.list(saveBackupDir(id)) };
+}
+ipcMain.handle('saves:state', (_e, id) => saveState(id));
+ipcMain.handle('saves:pick', async (_e, id) => {
+  const games = loadLibrary();
+  const g = games.find((x) => x.id === id);
+  if (!g) return { ok: false, error: 'Game not found.' };
+  const res = await dialog.showOpenDialog(win, { title: 'Choose the folder where this game keeps its saves', properties: ['openDirectory'] });
+  if (res.canceled || !res.filePaths[0]) return { ...saveState(id), canceled: true };
+  const dir = res.filePaths[0];
+  if (path.parse(dir).root === dir) return { ...saveState(id), ok: false, error: 'Pick the game\'s save folder, not a whole drive.' };
+  g.saveDir = dir;
+  saveLibrary(games);
+  return saveState(id);
+});
+ipcMain.handle('saves:clear', (_e, id) => {
+  const games = loadLibrary();
+  const g = games.find((x) => x.id === id);
+  if (g) { delete g.saveDir; saveLibrary(games); }
+  return saveState(id);
+});
+ipcMain.handle('saves:backup', (_e, id) => {
+  const g = loadLibrary().find((x) => x.id === id);
+  if (!g || !g.saveDir) return { ok: false, error: 'Choose the save folder first.' };
+  if (!fs.existsSync(g.saveDir)) return { ok: false, error: 'That save folder does not exist any more. Choose it again.' };
+  try { copyBackupOut(g, id, savebackup.backup(g.saveDir, saveBackupDir(id))); return saveState(id); } catch (e) { return { ok: false, error: e.message }; }
+});
+ipcMain.handle('saves:restore', async (_e, id, name) => {
+  const g = loadLibrary().find((x) => x.id === id);
+  if (!g || !g.saveDir) return { ok: false, error: 'Choose the save folder first.' };
+  if (running.has(id)) return { ok: false, error: 'Close the game first, then restore.' };
+  try { await savebackup.restore(saveBackupDir(id), name, g.saveDir); return saveState(id); } catch (e) { return { ok: false, error: e.message }; }
+});
+
+
+// ---------- Check files, move game, screenshots folder, backup copy folder, Big Picture ----------
+const manifestFile = (id) => path.join(dataDir(), 'manifests', `${String(id).replace(/[^A-Za-z0-9_-]/g, '_')}.json`);
+const gameFolder = (g) => (g.install && g.install.dir) || path.dirname(g.path);
+
+ipcMain.handle('files:check', (_e, id, reset) => {
+  const g = loadLibrary().find((x) => x.id === id);
+  if (!g || !g.path) return { ok: false, error: 'This game is not set up on this PC.' };
+  if (!fs.existsSync(g.path)) return { ok: false, error: 'The game file is missing, so it needs to be found again or reinstalled.' };
+  const dir = gameFolder(g);
+  if (path.dirname(dir) === dir) return { ok: false, error: 'This game sits in a drive root, so its folder cannot be checked.' };
+  try {
+    let manifest = null;
+    if (!reset) { try { manifest = JSON.parse(fs.readFileSync(manifestFile(id), 'utf8')); } catch {} }
+    if (!manifest || !Array.isArray(manifest.files)) {
+      const snap = gamefiles.snapshot(dir);
+      fs.mkdirSync(path.dirname(manifestFile(id)), { recursive: true });
+      writeFileAtomic(manifestFile(id), JSON.stringify(snap));
+      return { ok: true, first: true, total: snap.files.length, missing: [], changed: [], added: 0 };
+    }
+    const r = gamefiles.compare(manifest, dir);
+    return { ok: true, first: false, at: manifest.at, ...r, missing: r.missing.slice(0, 8), changed: r.changed.slice(0, 8), missingCount: r.missing.length, changedCount: r.changed.length };
+  } catch (e) { return { ok: false, error: e.message }; }
+});
+
+ipcMain.handle('files:move', async (_e, id) => {
+  const games = loadLibrary();
+  const g = games.find((x) => x.id === id);
+  if (!g || !g.path) return { ok: false, error: 'This game is not set up on this PC.' };
+  if (!g.install || !g.install.dir) return { ok: false, error: 'Zruxr can only move games it installed itself. For other games, move the folder yourself and press Change .exe.' };
+  if (running.has(id)) return { ok: false, error: 'Close the game first.' };
+  const res = await dialog.showOpenDialog(win, { title: 'Move the game into which folder?', properties: ['openDirectory', 'createDirectory'] });
+  if (res.canceled || !res.filePaths[0]) return { ok: true, canceled: true, games: withStatus(games) };
+  try {
+    const from = path.resolve(g.install.dir);
+    const to = await gamefiles.moveDir(from, res.filePaths[0]);
+    const fresh = loadLibrary();
+    const gg = fresh.find((x) => x.id === id);
+    gg.path = gamefiles.rebase(gg.path, from, to);
+    gg.install = { ...gg.install, dir: to, root: res.filePaths[0] };
+    if (gg.install.file) gg.install.file = gamefiles.rebase(gg.install.file, from, to);
+    delete gg.missing;
+    saveLibrary(fresh);
+    return { ok: true, games: withStatus(fresh), to };
+  } catch (e) { return { ok: false, error: e.message }; }
+});
+
+ipcMain.handle('shots:pick', async (_e, id) => {
+  const games = loadLibrary();
+  const g = games.find((x) => x.id === id);
+  if (!g) return { ok: false, error: 'Game not found.' };
+  const res = await dialog.showOpenDialog(win, { title: 'Choose the folder where this game saves screenshots', properties: ['openDirectory'] });
+  if (res.canceled || !res.filePaths[0]) return { ok: true, dir: g.shotsDir || '', canceled: true };
+  if (path.parse(res.filePaths[0]).root === res.filePaths[0]) return { ok: false, error: 'Pick a folder, not a whole drive.' };
+  g.shotsDir = res.filePaths[0];
+  saveLibrary(games);
+  return { ok: true, dir: g.shotsDir };
+});
+ipcMain.handle('shots:open', async (_e, id) => {
+  const g = loadLibrary().find((x) => x.id === id);
+  if (!g || !g.shotsDir) return { ok: false, error: 'Choose the screenshots folder first.' };
+  if (!fs.existsSync(g.shotsDir)) return { ok: false, error: 'That folder does not exist any more.' };
+  const err = await shell.openPath(g.shotsDir);
+  return err ? { ok: false, error: err } : { ok: true };
+});
+ipcMain.handle('shots:clear', (_e, id) => {
+  const games = loadLibrary();
+  const g = games.find((x) => x.id === id);
+  if (g) { delete g.shotsDir; saveLibrary(games); }
+  return { ok: true, dir: '' };
+});
+
+ipcMain.handle('settings:pickBackupCopy', async (_e, clear) => {
+  const next = loadSettings();
+  if (clear) { delete next.backupCopyDir; writeSettings(next); return next; }
+  const res = await dialog.showOpenDialog(win, { title: 'Also copy save backups into which folder? (OneDrive, Dropbox, a USB stick ...)', properties: ['openDirectory', 'createDirectory'] });
+  if (res.canceled || !res.filePaths[0] || path.parse(res.filePaths[0]).root === res.filePaths[0]) return next;
+  next.backupCopyDir = res.filePaths[0];
+  writeSettings(next);
+  return next;
+});
+
+ipcMain.handle('app:setFullscreen', (_e, on) => { if (win && !win.isDestroyed()) win.setFullScreen(!!on); return !!on; });
+
 ipcMain.handle('game:showInFolder', (_e, id) => {
   const game = loadLibrary().find((g) => g.id === id);
   if (game && game.path) shell.showItemInFolder(game.path);
@@ -1001,21 +1224,29 @@ ipcMain.handle('settings:set', (_e, patch) => {
   if (typeof patch.notifyFriends === 'boolean') next.notifyFriends = patch.notifyFriends;
   if (typeof patch.simpleHost === 'boolean') next.simpleHost = patch.simpleHost;
   if (typeof patch.showHostWindow === 'boolean') next.showHostWindow = patch.showHostWindow;
-  if (typeof patch.toolsSeen === 'boolean') next.toolsSeen = patch.toolsSeen;
-  if (typeof patch.toolsAnnounced === 'boolean') next.toolsAnnounced = patch.toolsAnnounced;
   if (typeof patch.sounds === 'boolean') next.sounds = patch.sounds;
   if (typeof patch.lastSeenVersion === 'string') next.lastSeenVersion = patch.lastSeenVersion.replace(/[^0-9a-z.\-]/gi, '').slice(0, 20);
   if (Array.isArray(patch.collections)) next.collections = backupMod.cleanCollections(patch.collections);
+  if (Number.isFinite(patch.dlParallel)) { next.dlParallel = Math.max(1, Math.min(5, Math.round(patch.dlParallel))); if (sourcesApi && sourcesApi.setParallel) sourcesApi.setParallel(next.dlParallel); }
+  if (typeof patch.accent === 'string' && /^#[0-9a-f]{6}$/i.test(patch.accent)) next.accent = patch.accent.toLowerCase();
+  if (patch.accent === '') next.accent = '';
   if (Number.isFinite(patch.dlConnections)) { next.dlConnections = Math.max(1, Math.min(8, Math.round(patch.dlConnections))); if (sourcesApi && sourcesApi.setConnections) sourcesApi.setConnections(next.dlConnections); }
   if (Number.isFinite(patch.dlLimit)) { next.dlLimit = Math.max(0, Math.min(500, Math.round(patch.dlLimit))); if (sourcesApi && sourcesApi.setLimit) sourcesApi.setLimit(next.dlLimit); }
-  if (THEME_BARS[patch.theme]) { next.theme = patch.theme; applyThemeBar(patch.theme); }
+  if (patch.customTheme === null) delete next.customTheme;
+  else if (patch.customTheme && typeof patch.customTheme === 'object' && ['bg', 'text', 'accent'].every((k) => HEX.test(String(patch.customTheme[k])))) {
+    next.customTheme = { bg: patch.customTheme.bg.toLowerCase(), text: patch.customTheme.text.toLowerCase(), accent: patch.customTheme.accent.toLowerCase() };
+  }
+  if (['grid', 'list', 'compact'].includes(patch.libView)) next.libView = patch.libView;
+  if (typeof patch.bigPicture === 'boolean') next.bigPicture = patch.bigPicture;
+  if (THEME_BARS[patch.theme]) { next.theme = patch.theme; }
   if (typeof patch.downloadDir === 'string' && path.isAbsolute(patch.downloadDir)) next.downloadDir = patch.downloadDir;
   if (typeof patch.startWithWindows === 'boolean') {
     next.startWithWindows = patch.startWithWindows;
     applyStartWithWindows(patch.startWithWindows);
   }
   fs.mkdirSync(dataDir(), { recursive: true });
-  writeFileAtomic(settingsFile(), JSON.stringify(next, null, 2));
+  writeSettings(next);
+  if (patch.theme || patch.customTheme !== undefined) applyThemeBar(next.theme);
   return next;
 });
 
@@ -1048,7 +1279,7 @@ ipcMain.handle('backup:import', async () => {
     if (THEME_BARS[s.theme]) { next.theme = s.theme; applyThemeBar(s.theme); }
     for (const k of ['startupAnimation', 'splashTrail', 'showDiscover', 'showDownloads', 'closeToTray', 'notifyFriends', 'simpleHost', 'showHostWindow', 'sounds', 'blurAdult']) if (typeof s[k] === 'boolean') next[k] = s[k];
     fs.mkdirSync(dataDir(), { recursive: true });
-    writeFileAtomic(settingsFile(), JSON.stringify(next, null, 2));
+    writeSettings(next);
     for (const g of merged.games) if (!g.cover && g.path) queueCover(g.id);
     pushLibrary();
     scheduleSync();
@@ -1390,7 +1621,7 @@ let quitting = false;
 function writeSettingsPatch(patch) {
   try {
     fs.mkdirSync(dataDir(), { recursive: true });
-    writeFileAtomic(settingsFile(), JSON.stringify({ ...loadSettings(), ...patch }, null, 2));
+    writeSettings({ ...loadSettings(), ...patch });
   } catch {}
 }
 
@@ -1428,11 +1659,13 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 // One copy at a time: two copies writing library.json would corrupt it. A second launch just focuses the first.
+const playArg = (argv) => { const a = (argv || []).find((x) => /^--play=[A-Za-z0-9_-]{1,80}$/.test(x)); return a ? a.slice(7) : null; };
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
 } else {
-  app.on('second-instance', () => showWindow());
+  // A desktop shortcut starts the game with --play=<id>: launch it without bringing the window up.
+  app.on('second-instance', (_e, argv) => { const id = playArg(argv); if (id) launchGame(id); else showWindow(); });
 }
 
 // Belt and braces: nothing in the launcher may open a <webview>, whatever a page asks for.
@@ -1458,26 +1691,13 @@ app.whenReady().then(() => {
   });
   createWindow();
   createTray();
+  { const startId = playArg(process.argv); if (startId) setTimeout(() => launchGame(startId), 1500); }
   setTimeout(scanSizes, 20 * 1000);
 
   cloud.init();
   if (cloud.isSignedIn()) {
     cloud.friends.ensure().then(() => { shareLibrary(true); pollFriends(); }).catch(() => {}); // so friends can find this username
   }
-  const toolStore = toolsMod.createStore({
-    fetchText: async (url) => { const r = await net.fetch(url, { signal: AbortSignal.timeout(10000) }); if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); },
-    configFile: path.join(__dirname, 'tools-config.json'),
-    localFile: path.join(__dirname, 'tools.json'),
-    cacheFile: path.join(dataDir(), 'tools-cache.json'),
-    sourcesFile: path.join(dataDir(), 'tool-sources.json'),
-  });
-  ipcMain.handle('tools:list', async () => (await toolStore.list()).map(toolsMod.publicTool));
-  ipcMain.handle('tools:sources', () => toolStore.sources().map(({ url, ...s }) => ({ ...s, url })));
-  ipcMain.handle('tools:addSource', async (_e, url) => toolStore.addSource(url));
-  ipcMain.handle('tools:removeSource', (_e, id) => toolStore.removeSource(String(id)));
-  ipcMain.handle('secret:state', () => secret.state());
-  ipcMain.handle('secret:openRepo', (_e, id) => { const u = Number.isInteger(id) ? secret.repoUrl(id) : null; if (u) shell.openExternal(u); return !!u; });
-  ipcMain.handle('secret:unlock', (_e, code) => { const r = secret.unlock(code); return { ...r, ...secret.state() }; });
   updater.init(send, {
     isBusy: () => running.size > 0,
     // the tray and the hidden window must not hold the app open while the installer is trying to replace it
@@ -1488,12 +1708,11 @@ app.whenReady().then(() => {
     dataDir,
     getSimpleHost: () => loadSettings().simpleHost,
     getShowHostWindow: () => loadSettings().showHostWindow,
-    getSecretLink: () => secret.link(),
-    getTool: async (id) => (await toolStore.list()).find((t) => t.id === id) || null,
+    debrid,
     getDownloadDir: () => loadSettings().downloadDir || path.join(dataDir(), 'Games'), // default: inside the launcher's own folder
     setDownloadDir: (dir) => {
       const next = { ...loadSettings(), downloadDir: dir };
-      writeFileAtomic(settingsFile(), JSON.stringify(next, null, 2));
+      writeSettings(next);
     },
     allowPath: (p) => pickedPaths.add(p),
     getWindow: () => win,
@@ -1518,6 +1737,7 @@ app.whenReady().then(() => {
   });
   sourcesApi.setLimit(loadSettings().dlLimit);
   sourcesApi.setConnections(loadSettings().dlConnections);
+  sourcesApi.setParallel(loadSettings().dlParallel);
   accountState.email = cloud.email();
   if (cloud.isSignedIn()) setTimeout(runSync, 2500); // after the splash has finished
 

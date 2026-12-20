@@ -69,6 +69,13 @@ function canOpenInBrowser(link) {
   return typeof link === "string" && link.length <= 4096 && /^https:/i.test(link) && !canDownload(link) && !isBlockedHost(link) && isPublicWebUrl(link);
 }
 
+// Only these hosts are handled inside Zruxr (Pixeldrain by itself, FileKeeper in the quiet background page).
+// Every other host has bot protection, so the person is sent to their own browser for it.
+const IN_APP_HOSTS = new Set(["filekeeper"]);
+function isExternalHost(link) {
+  return canOpenInBrowser(link) && !IN_APP_HOSTS.has(hostKey(link));
+}
+
 function canUse(link) {
   return canDownload(link) || canOpenInBrowser(link);
 }
@@ -136,7 +143,7 @@ function describeHosts(links) {
   return links.map((l) => {
     const base = hostLabel(l);
     seen[base] = (seen[base] || 0) + 1;
-    return { label: seen[base] > 1 ? `${base} ${seen[base]}` : base, via: canDownload(l) ? "direct" : "browser", issue: hostIssue(l), hint: canDownload(l) ? "" : hostHint(l) };
+    return { label: seen[base] > 1 ? `${base} ${seen[base]}` : base, via: canDownload(l) ? "direct" : "browser", issue: hostIssue(l), external: isExternalHost(l), hint: canDownload(l) ? "" : hostHint(l) };
   });
 }
 
@@ -162,4 +169,4 @@ function onlyDownloadable(games) {
     .filter(Boolean);
 }
 
-module.exports = { popupText, POPUP_BLOCKED_TEXT, DEFAULT_HINT, hostHint, resolveLink, canDownload, canOpenInBrowser, canUse, isBlockedHost, isPublicWebUrl, onlyDownloadable, hostLabel, hostIssue, describeHosts };
+module.exports = { isExternalHost, popupText, POPUP_BLOCKED_TEXT, DEFAULT_HINT, hostHint, resolveLink, canDownload, canOpenInBrowser, canUse, isBlockedHost, isPublicWebUrl, onlyDownloadable, hostLabel, hostIssue, describeHosts };

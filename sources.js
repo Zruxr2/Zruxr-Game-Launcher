@@ -18,7 +18,7 @@ const crypto = require('crypto');
 const { Worker } = require('worker_threads');
 const { parseSource, isHttpUrl, titleFromUrl, sizeText, searchTitle } = require('./sources-parse');
 const { downloadParallel, doneBytes, CHUNK: PAR_CHUNK } = require('./parallel');
-const { onlyDownloadable, resolveLink, canDownload, canOpenInBrowser, canUse, isPublicWebUrl, describeHosts, hostHint, popupText } = require('./resolvers');
+const { onlyDownloadable, resolveLink, canDownload, canOpenInBrowser, isExternalHost, hostLabel, canUse, isPublicWebUrl, describeHosts, hostHint, popupText } = require('./resolvers');
 const { findGameExe, settleExtracted } = require('./postprocess');
 const { recordSpeed, writeFileAtomic } = require('./install-utils');
 const { categorize } = require('./categories');
@@ -30,7 +30,7 @@ const MAX_SCANNED_ITEMS = 60000; // how many entries of a list are looked at
 const RULES_VERSION = 3; // bump when the allowed hosts change: sources are then re-read once
 const MAX_CRAWL_PAGES = 40;
 const MAX_CRAWL_DEPTH = 3;
-const MAX_ACTIVE = 3;
+let MAX_ACTIVE = 3; // changed in Settings ("Downloads at once")
 const IDLE_MS = 30000; // a download with no data for this long is treated as stalled
 const LAUNCHABLE = new Set(['.exe', '.bat', '.cmd']);
 const UNPACKABLE = { '.rar': 'rar', '.zip': 'zip' };
@@ -42,7 +42,7 @@ const UA = 'Zruxr-Launcher';
 
 const id12 = (s) => crypto.createHash('sha1').update(s).digest('hex').slice(0, 12);
 
-function init({ send, dataDir, getDownloadDir, getSimpleHost, getShowHostWindow, getSecretLink, getTool, setDownloadDir, allowPath, addGame, getGame, getWindow, findCover, searchSteam, coverUrlsFor, downloadFirstImage, coversDir, computeTint }) {
+function init({ send, dataDir, getDownloadDir, getSimpleHost, getShowHostWindow, debrid, setDownloadDir, allowPath, addGame, getGame, getWindow, findCover, searchSteam, coverUrlsFor, downloadFirstImage, coversDir, computeTint }) {
   const sourcesFile = () => path.join(dataDir(), 'sources.json');
   const cacheDir = () => path.join(dataDir(), 'sources-cache');
   const downloadsFile = () => path.join(dataDir(), 'downloads.json');
@@ -216,15 +216,24 @@ function init({ send, dataDir, getDownloadDir, getSimpleHost, getShowHostWindow,
 
   ipcMain.handle('sources:remove', (_e, sid) => {
     saveSources(loadSources().filter((s) => s.id !== sid));
+    itemsCache.delete(sid);
     try { fs.rmSync(path.join(cacheDir(), `${String(sid).replace(/[^a-z0-9]/gi, '')}.json`), { force: true }); } catch {}
     return true;
   });
 
+  const itemsCache = new Map(); // source id -> { sig, items }
   // Every item from every source, flattened for the search box.
   ipcMain.handle('sources:items', () => {
     const out = [];
     for (const s of loadSources()) {
-      for (const it of loadItems(s.id)) out.push({ ...it, sourceId: s.id, sourceName: s.name, sections: categorize(it) });
+      // Reading and sorting thousands of games into sections is slow, so it is remembered until the file changes.
+      let sig = '';
+      try { const st = fs.statSync(path.join(cacheDir(), `${s.id}.json`)); sig = `${st.mtimeMs}:${st.size}:${s.name}:${Math.floor(Date.now() / 3600000)}`; } catch {} // the hour is in the key because "New" depends on today
+      const hit = sig && itemsCache.get(s.id);
+      if (hit && hit.sig === sig) { for (const it of hit.items) out.push(it); continue; }
+      const items = loadItems(s.id).map((it) => ({ ...it, sourceId: s.id, sourceName: s.name, sections: categorize(it) }));
+      if (sig) itemsCache.set(s.id, { sig, items });
+      for (const it of items) out.push(it);
     }
     const visibleGames = onlyDownloadable(out);
     return visibleGames;
@@ -476,6 +485,7 @@ function init({ send, dataDir, getDownloadDir, getSimpleHost, getShowHostWindow,
   // Turns a failed response into a readable message. Pixeldrain explains rate limits and
   // daily caps in a small JSON body, so show that instead of just the status code.
   async function describeFailure(r) {
+    if (r.status === 404 || r.status === 410) return 'File not found. The host says it was removed, or the link in the source is old.';
     const base = `The site answered ${r.status} ${r.statusText || ''}`.trim();
     try {
       const ty = (r.headers.get('content-type') || '').toLowerCase();
@@ -503,6 +513,10 @@ function init({ send, dataDir, getDownloadDir, getSimpleHost, getShowHostWindow,
     });
   }
 
+  // Direct links from a debrid service for downloads running right now (short lived, so never saved to disk).
+  const debridUrls = new Map();
+  const dlUrl = (d) => debridUrls.get(d.id) || resolveLink(d.url);
+
   async function run(d) {
     d.status = 'downloading';
     d.error = '';
@@ -524,10 +538,28 @@ function init({ send, dataDir, getDownloadDir, getSimpleHost, getShowHostWindow,
       const headers = { 'User-Agent': UA };
       if (start > 0) headers.Range = `bytes=${start}-`;
 
+      // Hosts that need a browser can go through Real-Debrid / AllDebrid instead: ask for a direct link first.
+      debridUrls.delete(d.id);
+      if (d.debrid) {
+        let why = '';
+        for (const u of [d.url, ...(d.alts || [])].filter((x) => isExternalHost(x))) {
+          try {
+            const r = await debrid.unrestrict(u, ctrl.signal);
+            debridUrls.set(d.id, r.url);
+            if (r.name && !d.fileName) d.fileName = r.name;
+            break;
+          } catch (e) {
+            if (ctrl.signal.aborted) throw e;
+            why = e.message;
+          }
+        }
+        if (!debridUrls.has(d.id)) { linkFailed = true; throw new Error(why || 'The debrid service could not get a direct link.'); }
+      }
+
       // Try the main link, then any mirrors the source listed, until one answers with a file.
       let res = null;
       let lastErr = '';
-      for (const u of [d.url, ...(d.alts || [])].filter(canDownload)) {
+      for (const u of (debridUrls.has(d.id) ? [debridUrls.get(d.id)] : [d.url, ...(d.alts || [])].filter(canDownload))) {
         try {
           const r = await fetch(resolveLink(u), { signal: ctrl.signal, redirect: 'follow', headers });
           const ty = (r.headers.get('content-type') || '').toLowerCase();
@@ -547,7 +579,7 @@ function init({ send, dataDir, getDownloadDir, getSimpleHost, getShowHostWindow,
       if (!res) {
         linkFailed = true;
         // Rate limits and server trouble say nothing about the link being dead.
-        const dead = !/\b(429|403|5\d\d)\b/.test(lastErr);
+        const dead = !/\b(429|403|5\d\d)\b/.test(lastErr) && !/^File not found/.test(lastErr);
         throw new Error(dead ? `${lastErr} (the link in this source looks dead)` : lastErr);
       }
       if (res.status === 416) {
@@ -555,7 +587,7 @@ function init({ send, dataDir, getDownloadDir, getSimpleHost, getShowHostWindow,
         res.body?.cancel().catch(() => {});
         fs.rmSync(d.partPath, { force: true });
         start = 0;
-        res = await fetch(resolveLink(d.url), { signal: ctrl.signal, redirect: 'follow', headers: { 'User-Agent': UA } });
+        res = await fetch(dlUrl(d), { signal: ctrl.signal, redirect: 'follow', headers: { 'User-Agent': UA } });
       }
       if (!res.ok) throw new Error(await describeFailure(res));
 
@@ -601,7 +633,7 @@ function init({ send, dataDir, getDownloadDir, getSimpleHost, getShowHostWindow,
         lastBytes = d.received;
         try {
           await downloadParallel({
-            url: res.url || resolveLink(d.url), partPath: d.partPath, total: length, chunk: PAR_CHUNK, conns: connections,
+            url: res.url || dlUrl(d), partPath: d.partPath, total: length, chunk: PAR_CHUNK, conns: connections,
             done: new Set(d.par.done), headers: { 'User-Agent': UA }, signal: ctrl.signal, throttle,
             onBytes: (n) => { d.received += n; tick(); },
             onChunk: (i) => { d.par.done.push(i); },
@@ -614,7 +646,7 @@ function init({ send, dataDir, getDownloadDir, getSimpleHost, getShowHostWindow,
           d.noParallel = true; d.par = null;
           try { fs.rmSync(d.partPath, { force: true }); } catch {}
           start = 0; d.received = 0; lastBytes = 0;
-          res = await fetch(resolveLink(d.url), { signal: ctrl.signal, redirect: 'follow', headers: { 'User-Agent': UA } });
+          res = await fetch(dlUrl(d), { signal: ctrl.signal, redirect: 'follow', headers: { 'User-Agent': UA } });
           if (!res.ok) throw new Error(await describeFailure(res));
         }
       }
@@ -670,6 +702,7 @@ function init({ send, dataDir, getDownloadDir, getSimpleHost, getShowHostWindow,
           try { if (d.partPath) fs.rmSync(d.partPath, { force: true }); } catch {}
           d.partPath = '';
           d.via = 'browser';
+          d.debrid = false; // the debrid service could not help: continue in the browser
           d.status = 'waiting';
           d.linkIndex = 0;
           d.received = 0;
@@ -681,6 +714,7 @@ function init({ send, dataDir, getDownloadDir, getSimpleHost, getShowHostWindow,
       }
     } finally {
       if (controllers.get(d.id) === ctrl) controllers.delete(d.id);
+      debridUrls.delete(d.id);
       persist();
       push(true);
       pump();
@@ -786,7 +820,8 @@ function init({ send, dataDir, getDownloadDir, getSimpleHost, getShowHostWindow,
       if (!downloads.has(d.id)) return;
       d.tmpDir = '';
       d.status = 'error';
-      d.error = `Unpacking failed: ${e.message || 'unknown error'}`; // the archive is kept so Retry works
+      d.damaged = /damaged or incomplete/i.test(e.message || ''); // Retry then downloads it again instead of unpacking the same bad file
+      d.error = d.damaged ? 'The archive looks damaged or incomplete. Press Retry to download it again.' : `Unpacking failed: ${e.message || 'unknown error'}`; // otherwise the archive is kept so Retry just unpacks again
     } finally {
       persist();
       push(true);
@@ -899,9 +934,23 @@ function init({ send, dataDir, getDownloadDir, getSimpleHost, getShowHostWindow,
       let st = null;
       try { st = await wc.executeJavaScript('window.__zrState ? window.__zrState() : null', true); } catch { /* page is changing */ }
       if (!hiddenJobs.has(d.id) || job.revealed) return;
+      if (st && job.step === 'open') { job.step = 'wait'; tellWait(d, 'wait'); } // the page is up: now it waits out its own countdown
       if (st && st.seen && job.step !== 'click') { job.step = 'click'; tellWait(d, 'click'); }
+      if (st && st.missing) { failMissing(d, 'FileKeeper'); return; }
+      if (st && st.count != null) { // the page's own countdown: if it stops moving, the page is being held back, so show it
+        if (st.count !== job.lastCount) { job.lastCount = st.count; job.lastChange = Date.now(); logHost(d.id, `page countdown: ${st.count}`); }
+        else if (Date.now() - job.lastChange > 8000) { revealHost(d, 'the page countdown stopped moving'); return; }
+      }
       if ((st && (st.fallback || st.off)) || Date.now() - job.t0 > 40000) revealHost(d, 'it needs you');
     }, 500);
+  }
+
+  // The host says the file is gone: say so in the launcher instead of leaving the person waiting.
+  function failMissing(d, host) {
+    logHost(d.id, `${host} says the file is not there`);
+    endHidden(d.id, 'closed');
+    destroyHostView(d.id);
+    failBrowserDownload(d, `File not found. ${host} says it was removed or has expired.${hostLinks(d).length > 1 ? ' Try another host for this game.' : ''}`);
   }
 
   function endHidden(did, reason) {
@@ -1061,8 +1110,9 @@ function init({ send, dataDir, getDownloadDir, getSimpleHost, getShowHostWindow,
     // The page script (which draws the "Downloading" screen) is started right when the page is committed, and this style
     // hides the host's own page in the meantime.
     const HIDE_CSS = 'html:not([data-zr-show]) body { opacity: 0 !important; } html:not([data-zr-show]) { background: #0b0b0d !important; }';
-    wc.on('did-navigate', (_e, url) => {
+    wc.on('did-navigate', (_e, url, code) => {
       logHost(d.id, `went to: ${url}`);
+      if ((code === 404 || code === 410) && hostKeyOf(url) === 'filekeeper' && d.status === 'waiting') { failMissing(d, 'FileKeeper'); return; }
       hostStatus(d, '');
       if (simpleOn() && hostKeyOf(url) === 'filekeeper') {
         wc.insertCSS(HIDE_CSS).catch(() => {});
@@ -1091,6 +1141,13 @@ function init({ send, dataDir, getDownloadDir, getSimpleHost, getShowHostWindow,
     let view = hostViews.get(d.id);
     const links = hostLinks(d);
     const link = links[d.linkIndex || 0] || links[0];
+    // Hosts with bot protection can't run in here: tell the person, then send them to their own browser.
+    if (link && isExternalHost(link)) {
+      d.external = true;
+      send('hostview:external', { id: d.id, title: d.title, host: hostLabel(link) });
+      return;
+    }
+    d.external = false;
     if (!view || view.webContents.isDestroyed()) {
       if (!link) throw new Error('None of this download\'s hosts are supported any more. Remove it and pick the game again.');
       view = createHostView(d);
@@ -1240,26 +1297,19 @@ function init({ send, dataDir, getDownloadDir, getSimpleHost, getShowHostWindow,
     const target = current && canOpenInBrowser(current) ? current : links[d ? d.linkIndex || 0 : 0];
     if (!target || !canOpenInBrowser(target)) return false;
     shell.openExternal(target);
+    if (d && d.status === 'waiting') startBrowserWatch(did);
     return true;
   });
 
-  // "I downloaded it myself": pick the file, and it joins the normal flow (moved to the save folder,
-  // unpacked, added to the library).
-  ipcMain.handle('downloads:hostAdopt', async (_e, did) => {
-    const d = downloads.get(did);
-    if (!d || d.status !== 'waiting') return false;
-    const res = await dialog.showOpenDialog(mainWin() || undefined, {
-      title: 'Choose the file you downloaded',
-      defaultPath: app.getPath('downloads'),
-      properties: ['openFile'],
-    });
-    if (res.canceled || !res.filePaths[0]) return false;
-    const src = res.filePaths[0];
+  // Takes a file the person downloaded in their own browser and joins it to the normal flow
+  // (moved to the save folder, unpacked, added to the library).
+  async function adoptFile(d, did, src) {
     const dir = d.dir || getDownloadDir();
     try {
       fs.mkdirSync(dir, { recursive: true });
       const dest = uniquePath(dir, safeFileName(path.basename(src)));
       try { fs.renameSync(src, dest); } catch { await fs.promises.copyFile(src, dest); fs.rmSync(src, { force: true }); }
+      stopBrowserWatch(did);
       destroyHostView(did);
       d.filePath = dest;
       d.fileName = path.basename(dest);
@@ -1274,11 +1324,72 @@ function init({ send, dataDir, getDownloadDir, getSimpleHost, getShowHostWindow,
     persist();
     push(true);
     return true;
+  }
+
+  // "I downloaded it myself": pick the file by hand.
+  ipcMain.handle('downloads:hostAdopt', async (_e, did) => {
+    const d = downloads.get(did);
+    if (!d || d.status !== 'waiting') return false;
+    const res = await dialog.showOpenDialog(mainWin() || undefined, {
+      title: 'Choose the file you downloaded',
+      defaultPath: app.getPath('downloads'),
+      properties: ['openFile'],
+    });
+    if (res.canceled || !res.filePaths[0]) return false;
+    return adoptFile(d, did, res.filePaths[0]);
+  });
+
+  // After the person opens a host in their browser, watch their Downloads folder for a new, finished
+  // file and offer it ("Use this file"). Nothing is moved until they press the button, and the path
+  // comes from here, never from the page.
+  const browserWatches = new Map(); // download id -> { timer, startedAt, seen, found }
+  const WATCH_EXT = /\.(zip|rar|7z|iso|exe|msi|tar|gz|tgz|bz2|xz|001)$/i;
+  const PARTIAL_EXT = /\.(crdownload|part|partial|tmp|download|opdownload|aria2)$/i;
+  function stopBrowserWatch(did) {
+    const w = browserWatches.get(did);
+    if (w) { clearInterval(w.timer); browserWatches.delete(did); }
+  }
+  function startBrowserWatch(did) {
+    stopBrowserWatch(did);
+    const w = { timer: null, startedAt: Date.now(), seen: new Map(), found: null, busy: false };
+    browserWatches.set(did, w);
+    const folder = app.getPath('downloads');
+    w.timer = setInterval(async () => {
+      const d = downloads.get(did);
+      if (!d || d.status !== 'waiting' || Date.now() - w.startedAt > 45 * 60 * 1000) { stopBrowserWatch(did); return; }
+      if (w.busy || w.found) return;
+      w.busy = true;
+      try {
+        for (const name of await fs.promises.readdir(folder)) {
+          if (PARTIAL_EXT.test(name) || !WATCH_EXT.test(name)) continue;
+          const full = path.join(folder, name);
+          let st;
+          try { st = await fs.promises.stat(full); } catch { continue; }
+          if (!st.isFile() || st.size <= 0 || st.mtimeMs < w.startedAt - 2000) continue;
+          const prev = w.seen.get(full);
+          if (prev && prev.size === st.size && Date.now() - prev.since >= 3000) {
+            w.found = { path: full, name, size: st.size };
+            send('hostview:found', { id: did, name, size: st.size });
+            break;
+          }
+          if (!prev || prev.size !== st.size) w.seen.set(full, { size: st.size, since: Date.now() });
+        }
+      } catch { /* folder unreadable: the person can still pick the file by hand */ }
+      w.busy = false;
+    }, 1500);
+  }
+  ipcMain.handle('downloads:hostUseFound', async (_e, did) => {
+    const d = downloads.get(did);
+    const w = browserWatches.get(did);
+    if (!d || d.status !== 'waiting' || !w || !w.found) return false;
+    if (!fs.existsSync(w.found.path)) { w.found = null; return false; }
+    return adoptFile(d, did, w.found.path);
   });
 
   function enqueue({ url, title, sourceName, sha256, alts, dir, reinstallOf }) {
     if (!isHttpUrl(url) || String(url).length > 4096) throw new Error('That download address is not valid.');
-    const direct = canDownload(url);
+    const viaDebrid = !canDownload(url) && isExternalHost(url) && !!debrid && debrid.connected();
+    const direct = canDownload(url) || viaDebrid;
     if (!direct && !canOpenInBrowser(url)) throw new Error('That kind of link cannot be downloaded. It must be an https link to a file or a download page.');
     // Same file already waiting or running? Don't start it twice.
     for (const d of downloads.values()) {
@@ -1288,6 +1399,7 @@ function init({ send, dataDir, getDownloadDir, getSimpleHost, getShowHostWindow,
       url,
       alts: (Array.isArray(alts) ? alts : []).filter(canUse).slice(0, 5), // a direct download keeps the other hosts as a fallback
       via: direct ? 'direct' : 'browser',
+      debrid: viaDebrid,
       status: direct ? 'queued' : 'waiting',
       title: String(title || titleFromUrl(url)).slice(0, 200),
       sourceName: String(sourceName || '').slice(0, 100),
@@ -1336,29 +1448,6 @@ function init({ send, dataDir, getDownloadDir, getSimpleHost, getShowHostWindow,
       return enqueue({ url: links[pick], title: item.title, sourceName: source.name, sha256: item.sha256, alts: rest, dir });
     }
     return enqueue({ url: String(req.url || '').trim(), title: req.title, sourceName: 'Direct link', alts: req.alts, dir }); // alts are re-checked in enqueue
-  });
-
-  // The Secret section's download. The link comes from the main process and only exists after the code was typed.
-  ipcMain.handle('secret:start', (_e, req = {}) => {
-    const l = getSecretLink && getSecretLink();
-    if (!l) throw new Error('The Secret download is locked, or no link was added yet.');
-    // Where to save: the PC's own Downloads folder, or a folder just chosen in the folder picker. Nothing else.
-    let dir = '';
-    if (req && req.useDownloads) dir = app.getPath('downloads');
-    else if (req && typeof req.dir === 'string' && chosenDirs.has(req.dir)) dir = req.dir;
-    else throw new Error('Choose where to save the file first.');
-    return enqueue({ url: l.url, title: l.title, sourceName: 'Secret', alts: [], dir });
-  });
-
-  // The Tools section: the link comes from your hosted tools file, the window only sends an id.
-  ipcMain.handle('tools:start', async (_e, id, req = {}) => {
-    const t = typeof id === 'string' && getTool ? await getTool(id) : null;
-    if (!t) throw new Error('That tool is not in the list.');
-    let dir = '';
-    if (req && req.useDownloads) dir = app.getPath('downloads');
-    else if (req && typeof req.dir === 'string' && chosenDirs.has(req.dir)) dir = req.dir;
-    else throw new Error('Choose where to save the file first.');
-    return enqueue({ url: t.url, title: t.name, sourceName: 'Tools', alts: [], dir });
   });
 
   // Install again a game that was uninstalled: fresh links from the source if it still lists the game,
@@ -1418,7 +1507,7 @@ function init({ send, dataDir, getDownloadDir, getSimpleHost, getShowHostWindow,
     return true;
   });
 
-  ipcMain.handle('downloads:pause', (_e, did) => {
+  function doPause(did) {
     const d = downloads.get(did);
     if (!d || (d.status !== 'downloading' && d.status !== 'queued')) return false;
     if (d.via === 'browser') {
@@ -1432,7 +1521,8 @@ function init({ send, dataDir, getDownloadDir, getSimpleHost, getShowHostWindow,
     persist();
     push(true);
     return true;
-  });
+  }
+  ipcMain.handle('downloads:pause', (_e, did) => doPause(did));
 
   ipcMain.handle('downloads:next', (_e, did) => {
     const d = downloads.get(did);
@@ -1443,9 +1533,14 @@ function init({ send, dataDir, getDownloadDir, getSimpleHost, getShowHostWindow,
     return true;
   });
 
-  ipcMain.handle('downloads:resume', (_e, did) => {
+  function doResume(did) {
     const d = downloads.get(did);
     if (!d || (d.status !== 'paused' && d.status !== 'error')) return false;
+    if (d.status === 'error' && d.damaged) {
+      // A damaged archive unpacks just as badly the second time: throw it away and fetch it again.
+      for (const f of [d.archivePath, d.filePath, d.partPath]) { if (f) try { fs.rmSync(f, { force: true }); } catch {} }
+      d.damaged = false; d.archivePath = ''; d.filePath = ''; d.partPath = ''; d.received = 0; d.total = 0; d.par = null;
+    }
     if (d.status === 'error' && d.archivePath && fs.existsSync(d.archivePath)) {
       d.filePath = d.archivePath;
       postProcess(d); // the download itself is fine: just unpack again
@@ -1471,7 +1566,12 @@ function init({ send, dataDir, getDownloadDir, getSimpleHost, getShowHostWindow,
     push(true);
     pump();
     return true;
-  });
+  }
+  ipcMain.handle('downloads:resume', (_e, did) => doResume(did));
+
+  // "Pause all" / "Resume all" in the Downloads header. Pages waiting in a window have nothing to pause.
+  ipcMain.handle('downloads:pauseAll', () => { let n = 0; for (const d of [...downloads.values()]) if ((d.status === 'downloading' || d.status === 'queued') && d.via !== 'browser' && doPause(d.id)) n++; return n; });
+  ipcMain.handle('downloads:resumeAll', () => { let n = 0; for (const d of [...downloads.values()]) if (d.status === 'paused' && doResume(d.id)) n++; return n; });
 
   // Bring the host's page back to the front (it may be hidden behind other windows).
   ipcMain.handle('downloads:focus', (_e, did) => {
@@ -1580,6 +1680,7 @@ function init({ send, dataDir, getDownloadDir, getSimpleHost, getShowHostWindow,
   });
 
   return {
+    setParallel(n) { MAX_ACTIVE = Math.max(1, Math.min(5, Math.round(Number(n) || 3))); pump(); },
     setConnections(n) { connections = Math.max(1, Math.min(8, Math.round(Number(n) || 4))); },
     setLimit(mbPerSecond) { limitBps = Math.max(0, Math.round(Number(mbPerSecond) || 0)) * 1024 * 1024; },
     // The person deleted this file/folder on purpose (Uninstall): don't report it as removed by antivirus.

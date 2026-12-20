@@ -170,7 +170,12 @@ function spotlightScript(hostKey, hint, opts) {
   };
 
   // For the launcher (window hidden): how far along is it, and a way to say "you are needed now".
-  window.__zrState = () => ({ seen: !!lineSeenAt, fallback, off });
+  const MISSING_RE = /\b(file|download|link|page)\s+(is\s+|was\s+|has\s+been\s+|has\s+)?(not\s+found|deleted|removed|expired|no\s+longer\s+(available|exists?))\b/i;
+  window.__zrState = () => {
+    const t = (document.body && document.body.innerText) || '';
+    const m = /launch in\s*(\d+)\s*s/i.exec(t);
+    return { seen: !!lineSeenAt, fallback, off, count: m ? Number(m[1]) : null, missing: !lineSeenAt && document.readyState === 'complete' && MISSING_RE.test(t.slice(0, 6000)) };
+  };
   window.__zrReveal = () => {
     if (off) return;
     fallback = true; hideBackdrop(); spinEl = null; showPage();

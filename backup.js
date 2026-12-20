@@ -31,6 +31,7 @@ function cleanGame(g) {
     addedAt: isoOrNull(g.addedAt) || new Date().toISOString(),
     daily: cleanDaily(g.daily),
     sessions: cleanSessions(g.sessions),
+    ...(clean(g.launchArgs, 400) ? { launchArgs: clean(g.launchArgs, 400) } : {}),
   };
 }
 function cleanCollections(list) {

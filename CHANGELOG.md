@@ -6,6 +6,128 @@ For versions before 1.2.4, see the [Releases](../../releases) page.
 
 ## [Unreleased]
 
+## [3.3.2] - 2026-12-20
+
+### Added
+
+- **TorBox support** next to Real-Debrid and AllDebrid. Zruxr creates the download, waits until TorBox has it ready, then downloads the biggest file inside the launcher.
+- **Controller and Big Picture mode.** Settings > Big Picture mode (or F11) goes full screen with a bigger layout. A controller moves around: D-pad or stick to move, A to select, B to go back, LB and RB to switch pages, Y to search.
+- **Check files.** In a game's Edit window, it remembers every file the first time and compares later, so a missing or changed file shows up.
+- **Move game.** Moves a game Zruxr installed to another folder or drive. It checks the copy before deleting the original and changes nothing if anything is off.
+- **Notes and a screenshots folder** for each game, with an Open button.
+- **Copy save backups to a folder** (Settings), for example OneDrive or Dropbox. Each new backup is copied there too.
+- **Pick for me** button in the big panel chooses a random installed game and asks before starting it.
+
+**Also in 3.3.2 (views, themes, settings fix):**
+
+### Added
+
+- **Library view switch.** Grid, List and Compact, next to the sort box. List is one row per game with the buttons on the right. Compact is small covers with names only. Zruxr remembers your choice.
+- **Custom theme.** Pick **Custom** in Settings > Theme, then choose a background, text and accent colour. Zruxr works out the panels, lines and muted text, and the window's title bar follows your background.
+
+### Fixed
+
+- **Fixed: settings did not save.** A bug made every settings change fail, so themes, toggles and sizes could silently do nothing. They save again, and a test now guards against it.
+
+### Changed
+
+- **The window buttons no longer cover the panel.** The big panel now starts below them, and you can drag the window by the empty strip along the top.
+- **The panel's backdrop is the game's own art,** blurred and dimmed so the text stays readable. Games with no cover keep the big outlined letter.
+- **The Z logo has no dot any more,** and the app icon is a clean Z. Themes now tint the big panel, its backdrop and the page glow, so switching theme changes the whole look.
+- **Spacing fixes.** The account picture sits centred in the side menu instead of against the edge, and the side menu and page have proper margins in a narrow window.
+
+**Also in 3.3.2 (redesign):**
+
+
+### Added
+
+- **A whole new look.** A side menu with icons replaces the top tabs, and a big rounded panel shows the game you played last: the title types in letter by letter, the cover tilts with your mouse, and there is a big Play button. Search, sort and the add buttons sit under it. Pages fade in, stats count up once, and the active menu item has a sliding marker.
+- **New logo and app icon.** A sharper Z with a cut corner and an accent dot. The dot follows your theme colour.
+- **Six new themes:** Ember, Ocean, Rose, Volt, Nord and Sand (a warm light theme).
+- **Small touches.** Menu items show their shortcut keys, clicking the logo takes you to Library with a little bounce, and **Ctrl+K** (jump to any game, page or action) is restyled to match.
+
+### Removed
+
+- The code box on Library and Downloads, and the Classic layout.
+
+**Also in 3.3.2 (features):**
+
+
+### Added
+
+- **Game save backup.** In a game's Edit window, pick the folder where it keeps its saves. Zruxr zips it after every play session and keeps the last 5, and you can press **Back up now** any time. **Restore** puts a backup back and first saves what was there, so you can undo it. Folders over 5000 files or 500 MB are refused.
+- **Real-Debrid and AllDebrid.** Connect an account in Settings and hosts that normally open in your browser (GoFile, MediaFire and so on) download inside Zruxr instead. If the service cannot get a link, Zruxr falls back to the browser pop-up. The token is stored encrypted and never reaches the page. TorBox is not supported.
+- **Launch options per game** (for example `-windowed`), in the Edit window.
+- **Add play time** for a game you played somewhere else. Time can only be added, not removed.
+- **Desktop shortcut** for a game. It starts the game through Zruxr, so play time still counts.
+- **Pause all / Resume all** on the Downloads page, and a **Downloads at once** setting (1 to 5).
+- **Accent colour picker** in Settings, with a Reset button.
+
+### Changed
+
+- Settings are kept in memory instead of being read from disk on every call.
+- A download whose archive turns out to be damaged now says so, and **Retry** downloads it again from scratch.
+
+## [3.1.2] - 2026-12-16
+
+### Added
+
+- **The code box is set up with a plain text file.** Edit `bonus.json` (code, link, title and the banner text). No script and no encryption. See [docs/BONUS.md](docs/BONUS.md).
+- **A key button in the top bar** brings the code box back after you closed it with the cross.
+- The big animated pop-up now also plays on the very first start of a brand new install, right after the welcome screen.
+- **The big animated pop-up also plays after an update installs.** The first time Zruxr starts on a new version, the version number rolls in and the changes are listed, then **Let's go**. If someone skipped versions, they see the changes from every version they missed. (This replaces the small "What's new" window.)
+
+## [3.1.1] - 2026-12-16
+
+### Changed
+
+- **The banner is now a code box.** Type the right code and a download of your choice starts (set it up with `node scripts/make-bonus.js "code" "https://filekeeper.net/..."`, see [docs/BONUS.md](docs/BONUS.md)). The link is stored encrypted in `bonus.json`, with the code as the key, so it is safe to commit. With no `bonus.json` the banner never shows. This replaces the "Surprise me" banner from 3.1.0.
+
+## [3.1.0] - 2026-12-16
+
+### Added
+
+- **A big animated update pop-up.** When a new version is found, a full-screen pop-up shows the version number rolling in, a live progress bar, and a **Restart & update** button once it is ready. It shows once when the update is found and once when it is ready; **Later** leaves the small bar at the bottom.
+- **"Surprise me" banner** on the Library and Downloads pages. It opens a random game from your sources. The cross hides it for good.
+
+### Removed
+
+- **The Tools tab and the Secret tab**, with their code, settings, tests, docs and the `SECRET_LINK_JSON` / `TOOLS_CONFIG_JSON` release steps. The "Tools" announcement pop-up is gone too. You can delete those two repository secrets on GitHub.
+
+## [3.0.4] - 2026-12-12
+
+Hosts that open in your browser now hand the file back by themselves.
+
+### Added
+
+- **Zruxr spots your browser download.** After you press **Open in browser**, Zruxr watches your Downloads folder. When a finished `.zip`, `.rar`, `.7z`, `.iso`, `.exe` or similar file appears, the pop-up offers it with a **Use this file** button. Nothing is moved until you press it. **I downloaded it** still works if the file isn't spotted.
+- **Checks on GitHub.** CI now has a lint job (catches duplicate names and reassigned constants) and a smoke test that starts the real app on Windows and opens every tab. Neither blocks a release yet.
+
+## [3.0.3] - 2026-12-11
+
+A speed-up for the Downloads page.
+
+### Changed
+
+- **Downloads redraws are much lighter.** The filtered, sorted list and the shelves are remembered until something actually changes, instead of being rebuilt several times a second while a download runs.
+- **Search waits for a short pause in typing** before filtering, so typing in a big list stays smooth.
+- **Sorting by name is faster** (one shared collator instead of a fresh comparison each time).
+- **Opening Downloads is faster.** The sections of each source are worked out once and reused until the source changes.
+
+## [3.0.2] - 2026-12-04
+
+Hosts with bot protection now open in your browser, and FileKeeper is more reliable.
+
+### Added
+
+- **Only Pixeldrain and FileKeeper download inside Zruxr.** Every other host has bot protection, so a pop-up now explains that and sends you to your web browser. Download the file there, then press **I downloaded it** and pick the file; Zruxr unpacks it and adds the game.
+- **"File not found" in the launcher.** If FileKeeper or Pixeldrain says the file was removed (404/410), the download fails right away with a clear message instead of waiting.
+- **Status text while FileKeeper counts down** on the progress card.
+
+### Fixed
+
+- FileKeeper's card could freeze on some PCs. Windows was slowing the hidden page down; that is switched off, and a stuck countdown now brings the window forward after 8 seconds. (Not yet confirmed on other PCs.)
+
 ## [3.0.1] - 2026-12-03
 
 FileKeeper downloads now start by themselves, covers are better, and sources refresh when you open Zruxr.

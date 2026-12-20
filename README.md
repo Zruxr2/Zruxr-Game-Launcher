@@ -52,17 +52,78 @@ A fast, dark game launcher for Windows. Point it at any `.exe` and Zruxr finds t
 - **/**: search the library
 - **Right-click** a game: quick actions and details
 
-## Tools
 
-The **Tools** tab loads its list from a JSON file you host, and anyone can press **Add source** to add their own list (Pastebin, GitHub and gist links work). It says "Coming soon" until a list is set up. See [docs/TOOLS.md](docs/TOOLS.md).
-
-## Secret
-
-The **Secret** tab is locked behind a code. When unlocked it shows a list of GitHub projects you choose, as cards with an **Open on GitHub** button. The list comes from your own `secret-link.json`. See [docs/SECRET.md](docs/SECRET.md).
 
 ## Why Zruxr
 
 Most launchers want you to buy things. Zruxr doesn't sell anything. It's for the games you already have: installed from a disc, downloaded from a developer's site, from an itch.io zip, or sitting in a folder on your drive. Add the `.exe`, and it looks and feels like the rest of your library.
+
+## What's new in 3.3.2
+
+- **TorBox support** next to Real-Debrid and AllDebrid. Zruxr creates the download, waits until TorBox has it ready, then downloads the biggest file inside the launcher.
+- **Controller and Big Picture mode.** Settings > Big Picture mode (or F11) goes full screen with a bigger layout. A controller moves around: D-pad or stick to move, A to select, B to go back, LB and RB to switch pages, Y to search.
+- **Check files.** In a game's Edit window, it remembers every file the first time and compares later, so a missing or changed file shows up.
+- **Move game.** Moves a game Zruxr installed to another folder or drive. It checks the copy before deleting the original and changes nothing if anything is off.
+- **Notes and a screenshots folder** for each game, with an Open button.
+- **Copy save backups to a folder** (Settings), for example OneDrive or Dropbox. Each new backup is copied there too.
+- **Pick for me** button in the big panel chooses a random installed game and asks before starting it.
+
+**Also in 3.3.2 (views, themes, settings fix):**
+
+- **Fixed: settings did not save.** A bug made every settings change fail, so themes, toggles and sizes could silently do nothing. They save again, and a test now guards against it.
+- **Library view switch.** Grid, List and Compact, next to the sort box. List is one row per game with the buttons on the right. Compact is small covers with names only. Zruxr remembers your choice.
+- **Custom theme.** Pick **Custom** in Settings > Theme, then choose a background, text and accent colour. Zruxr works out the panels, lines and muted text, and the window's title bar follows your background.
+
+- **The window buttons no longer cover the panel.** The big panel now starts below them, and you can drag the window by the empty strip along the top.
+- **The panel's backdrop is the game's own art,** blurred and dimmed so the text stays readable. Games with no cover keep the big outlined letter.
+- **The Z logo has no dot any more,** and the app icon is a clean Z. Themes now tint the big panel, its backdrop and the page glow, so switching theme changes the whole look.
+- **Spacing fixes.** The account picture sits centred in the side menu instead of against the edge, and the side menu and page have proper margins in a narrow window.
+
+**Also in 3.3.2 (redesign):**
+
+- **A whole new look.** A side menu with icons replaces the top tabs, and a big rounded panel shows the game you played last: the title types in letter by letter, the cover tilts with your mouse, and there is a big Play button. Search, sort and the add buttons sit under it. Pages fade in, stats count up once, and the active menu item has a sliding marker.
+- **New logo and app icon.** A sharper Z with a cut corner and an accent dot. The dot follows your theme colour.
+- **Six new themes:** Ember, Ocean, Rose, Volt, Nord and Sand (a warm light theme).
+- **Small touches.** Menu items show their shortcut keys, clicking the logo takes you to Library with a little bounce, and **Ctrl+K** (jump to any game, page or action) is restyled to match.
+- **Removed:** the code box on Library and Downloads. Classic layout is gone, so there is no Layout setting.
+
+**Also in 3.3.2 (features):**
+
+- **Game save backup.** In a game's Edit window, pick the folder where it keeps its saves. Zruxr zips it after every play session and keeps the last 5, and you can press **Back up now** any time. **Restore** puts a backup back and first saves what was there, so you can undo it. Folders over 5000 files or 500 MB are refused.
+- **Real-Debrid and AllDebrid.** Connect an account in Settings and hosts that normally open in your browser (GoFile, MediaFire and so on) download inside Zruxr instead. If the service cannot get a link, Zruxr falls back to the browser pop-up. The token is stored encrypted and never reaches the page. TorBox is not supported.
+- **Launch options per game** (for example `-windowed`), in the Edit window.
+- **Add play time** for a game you played somewhere else. Time can only be added, not removed.
+- **Desktop shortcut** for a game. It starts the game through Zruxr, so play time still counts.
+- **Pause all / Resume all** on the Downloads page, and a **Downloads at once** setting (1 to 5).
+- **Accent colour picker** in Settings, with a Reset button.
+
+## What's new in 3.1.2
+
+- **The animated pop-up also plays after an update installs**, listing the changes from every version you skipped
+
+## What's new in 3.1.1
+
+- **A code box** on Library and Downloads (removed again in 3.3.2)
+
+## What's new in 3.1.0
+
+- **A big animated pop-up when a new version is found.** It shows the version number rolling in, a progress bar, and a **Restart & update** button once it is ready
+- **Tools and Secret are gone.** The two tabs, their settings and the files behind them were removed
+
+## What's new in 3.0.4
+
+- **Browser downloads come back by themselves:** Zruxr spots the finished file in your Downloads folder and offers it
+- Automatic lint and smoke-test checks on GitHub
+
+## What's new in 3.0.3
+
+- **A faster Downloads page:** smoother while downloading, quicker search and sorting
+
+## What's new in 3.0.2
+
+- **Only Pixeldrain and FileKeeper download inside Zruxr.** Other hosts open in your browser, and you press **I downloaded it** afterwards
+- **"File not found"** shows in the launcher when a host says the file was removed
+- FileKeeper's progress card no longer freezes on some PCs
 
 ## What's new in 3.0.1
 
@@ -108,12 +169,7 @@ The biggest update yet: a new look, a new Downloads page with game pages and tra
 - **Right-click menu** on games, and **Ctrl+K** to search games, tabs and actions
 - **Backup and restore** your library, play history and collections in Settings
 
-#### Tools
-- A **Tools** tab with a "New" badge, loaded from a list you host, with a warning to only download what you trust and scan everything first
-- **Add source:** anyone can add their own tools list from a Pastebin, GitHub or gist link
 
-#### Secret
-- The **Secret** tab shows a list of **GitHub projects** as cards, each with an **Open on GitHub** button, loaded from your own `secret-link.json`
 
 #### Also
 - Update check at launch, a **What's new** pop-up after updates, soft sounds (off switch in Settings)
@@ -267,18 +323,17 @@ Downloads run in the background (up to three at once), with pause, resume and an
 
 A downloaded `.exe` is added straight away. If a host gives you a `.torrent` file, Zruxr keeps it and shows a window explaining how to open it in a torrent app such as qBittorrent (Zruxr has no torrent client of its own). Other archive types (`.7z`, `.iso`, multi-part RARs) are downloaded but not unpacked yet.
 
-### Hosts that open in a panel
+### FileKeeper and hosts that open in your browser
 
-Pixeldrain links are fetched by the launcher itself. For any other `https` link, Zruxr opens the host's page in a panel **inside the launcher**. Press the host's Download button, like in any browser (the panel tells you which one: on FileKeeper it is the button under the main Download button) and wait. If a popup is blocked, a big orange warning appears; press Download again and wait. The moment the site starts the file, the panel closes and the download carries on in your Downloads list.
+Pixeldrain links are fetched by the launcher itself. **FileKeeper** loads quietly in the background, waits out its countdown and presses the download link for you (a small card shows the steps; **Settings > Show the FileKeeper window** shows the page instead). If the page needs you, the window comes to the front.
 
-- **Switch host** with the buttons at the top of the panel if one isn't working.
-- **Open in browser** opens the page in your normal browser if it refuses to continue here.
-- **I downloaded it** lets you pick a file you saved yourself: it is moved to your save folder, unpacked and added to your library like any other download.
-- Closing the panel before the file starts cancels that download. Pause, cancel and Retry work as usual; a page download can't resume across a restart, so Retry reopens the page.
+Every other host has bot protection, so a pop-up explains that and sends you to your normal browser:
 
-Safety rules for the panel: it is sandboxed with its own cookies, pop-ups to other sites are blocked (a pop-up from the same site is followed), it can only visit public web pages (never your PC or home network), and an unexpected program download from an ad (`.msi`, `.scr`, `.apk`, and so on) is refused. A `.exe` that comes from a web page is never added to your library automatically.
+1. Press **Open in browser** and download the file there.
+2. Zruxr watches your Downloads folder, and when a finished `.zip`, `.rar`, `.7z`, `.iso` or `.exe` appears it offers it with a **Use this file** button. Nothing moves until you press it.
+3. If it isn't spotted (your browser saves somewhere else), press **I downloaded it** and pick the file yourself.
 
-Sources are re-read once automatically after an update that changes the host rules (as in 1.2.4), so the current rules apply. Every source is also re-read each time the launcher opens, and you can press refresh on a source any time.
+Either way the file is moved to your save folder, unpacked and added to your library like any other download. If FileKeeper or Pixeldrain says the file was removed, the download fails right away with "File not found". Every source is re-read each time the launcher opens, and you can press refresh on a source any time.
 
 ### Marking a host as having problems
 
@@ -357,8 +412,15 @@ If you fork this and want your own backend, create a Supabase project, then repl
 
 ## Roadmap
 
-- [x] 3.0: new Downloads page, parallel downloads, wishlist, filters, Tools
+- [x] 3.0: new Downloads page, parallel downloads, wishlist, filters
 - [x] 3.0.1: quiet FileKeeper downloads, better covers, sources refresh on launch
+- [x] 3.0.2: other hosts open in your browser, "file not found" message
+- [x] 3.0.3: faster Downloads page
+- [x] 3.0.4: browser downloads are spotted automatically
+- [x] 3.1.0: animated update pop-up, Tools and Secret removed
+- [x] 3.1.1: code box that starts a bonus download
+- [x] 3.1.2: the animated pop-up also plays after an update
+- [x] 3.3.2: full redesign, new logo, 7 new themes, library views, custom theme, TorBox, controller / Big Picture mode, check files, move game, save backup, launch options, shortcuts
 - [ ] `.lnk` shortcut support
 - [ ] `.7z` unpacking
 - [ ] Remember each host's success rate and rank hosts automatically
@@ -383,8 +445,8 @@ To publish an update, either let GitHub do it or do it by hand.
 **Automatic (recommended).** Bump `version` in `package.json`, add the version to [CHANGELOG.md](CHANGELOG.md), commit, then push a tag that matches it:
 
 ```bash
-git tag v3.0.1
-git push origin v3.0.1
+git tag v3.3.2
+git push origin v3.3.2
 ```
 
 The **Release** workflow (`.github/workflows/release.yml`) runs the tests, checks the tag matches `package.json`, builds the installer and portable `.exe` on Windows, and publishes them with `latest.yml` and the `.blockmap` to a normal (non-draft) GitHub release. The release text is taken from `docs/release-notes/vX.Y.Z.md` if that file exists. The animated `Zruxr-Installer` is built locally with `npm run dist` and can be added to the release by hand.
