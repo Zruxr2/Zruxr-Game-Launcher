@@ -25,14 +25,6 @@ A fast, dark game launcher for Windows. Point it at any `.exe` and Zruxr finds t
 
 <!-- Want a video to play right on this page? Edit this file on github.com, drag the .mp4 from docs/media/ into the editor, and GitHub gives you a link line. Paste that line here in place of the picture above. -->
 
-<br />
-
-<a href="docs/media/zruxr_retro_desktop.mp4"><img src="docs/media/retro-preview.gif" alt="Zruxr retro desktop cut: a figure built from old desktop icons" width="480" /></a>
-
-<sub>&#9654;&nbsp;<a href="docs/media/zruxr_retro_desktop.mp4"><b>Watch the retro desktop cut</b></a> (27 seconds, with sound)</sub>
-
-<!-- Want a video to play right on this page? Edit this file on github.com, drag the .mp4 from docs/media/ into the editor, and GitHub gives you a link line. Paste that line here in place of the picture above. -->
-
 <br /><br />
 
 <img src="docs/library.png" alt="Zruxr library view" width="900" />
