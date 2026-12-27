@@ -16,21 +16,26 @@ A fast, dark game launcher for Windows. Point it at any `.exe` and Zruxr finds t
 ![License](https://img.shields.io/badge/license-MIT-8d8d8d?style=flat-square&labelColor=0a0a0a)
 
 <br />
-
 <br />
 
-<a href="docs/media/zruxr_retro_desktop.mp4"><img src="docs/media/retro-preview.gif" alt="Zruxr retro desktop cut: a figure built from old desktop icons" width="480" /></a>
+<table>
+  <tr>
+    <td align="center">
+      <a href="docs/media/zruxr_retro_desktop.mp4">
+        <img src="docs/media/retro-preview.gif" alt="Zruxr retro desktop cut: a figure built from old desktop icons" width="820" />
+      </a>
+    </td>
+  </tr>
+  <tr>
+    <td align="center">
+      <sub><b>RETRO DESKTOP CUT</b> · 27 seconds · the GIF is silent</sub>
+    </td>
+  </tr>
+</table>
 
-<sub>&#9654;&nbsp;<a href="docs/media/zruxr_retro_desktop.mp4"><b>Watch the trailer</b></a> (27 seconds, with sound)</sub>
+<a href="docs/media/zruxr_retro_desktop.mp4"><img src="https://img.shields.io/badge/%E2%96%B6%20Watch%20the%20trailer-with%20sound-f0f0f0?style=for-the-badge&labelColor=0a0a0a" alt="Watch the trailer with sound" /></a>
 
-<!-- Want a video to play right on this page? Edit this file on github.com, drag the .mp4 from docs/media/ into the editor, and GitHub gives you a link line. Paste that line here in place of the picture above. -->
-
-<br /><br />
-
-<img src="docs/library.png" alt="Zruxr library view" width="900" />
-
-</div>
-
+<br />
 <br />
 
 **Jump to:** [Features](#features) · [Screenshots](#screenshots) · [Download](#download) · [Quick start](#quick-start) · [Friends](#friends-setup) · [Downloads in detail](#downloads-in-detail) · [Run from source](#run-from-source) · [Known limitations](#known-limitations) · [Contributing](#contributing)
