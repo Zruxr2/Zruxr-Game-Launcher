@@ -18,18 +18,30 @@ A fast, dark game launcher for Windows. Point it at any `.exe` and Zruxr finds t
 <br />
 <br />
 
-<a href="docs/media/zruxr_retro_desktop.mp4">
-  <img src="docs/media/retro-preview.gif" alt="Zruxr retro desktop cut: a figure built from old desktop icons" width="100%" />
-</a>
-
-<sub><b>RETRO DESKTOP CUT</b> · 27 seconds · the GIF is silent</sub>
-
-<br />
-<br />
+<table>
+  <tr>
+    <td align="center">
+      <a href="docs/media/zruxr_retro_desktop.mp4">
+        <img src="docs/media/retro-preview.gif" alt="Zruxr retro desktop cut: a figure built from old desktop icons" width="720" />
+      </a>
+    </td>
+  </tr>
+  <tr>
+    <td align="center">
+      <sub><b>RETRO DESKTOP CUT</b> · 27 seconds · the GIF is silent</sub>
+    </td>
+  </tr>
+</table>
 
 <a href="docs/media/zruxr_retro_desktop.mp4"><img src="https://img.shields.io/badge/%E2%96%B6%20Watch%20the%20trailer-with%20sound-f0f0f0?style=for-the-badge&labelColor=0a0a0a" alt="Watch the trailer with sound" /></a>
 
 <br />
+<br />
+
+<img src="docs/library.png" alt="Zruxr library view" width="900" />
+
+</div>
+
 <br />
 
 **Jump to:** [Features](#features) · [Screenshots](#screenshots) · [Download](#download) · [Quick start](#quick-start) · [Friends](#friends-setup) · [Downloads in detail](#downloads-in-detail) · [Run from source](#run-from-source) · [Known limitations](#known-limitations) · [Contributing](#contributing)
