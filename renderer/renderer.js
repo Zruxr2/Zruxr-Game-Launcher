@@ -55,8 +55,6 @@ const coverPreview = document.getElementById('coverPreview');
 
 let games = [];
 let query = '';
-let discover = { sections: [] }; // popular on Steam, from the main process
-let discoverTab = 'top';
 let tab = 'library'; // 'library' | 'downloads' | 'favorites' | 'stats' | 'friends' | 'settings'
 let downloadDir = '';
 let settings = { cardSize: 'medium', startupAnimation: true, startWithWindows: false, sort: 'name' };
@@ -489,7 +487,8 @@ function paintHero(base, isFav) {
   heroPlay.hidden = !last || isFav;
   paintHeroGame(last, isFav);
   if (last) {
-    heroPlay.innerHTML = (last.running ? ICON_STOP : ICON_PLAY) + `<span>${last.running ? 'Stop' : 'Play'} ${last.name.replace(/[<>&]/g, '')}</span>`;
+    heroPlay.innerHTML = last.running ? ICON_STOP : ICON_PLAY; // fixed icon markup only
+    heroPlay.append(make('span', '', `${last.running ? 'Stop' : 'Play'} ${last.name}`)); // the game's name goes in as text
     heroPlay.onclick = () => toggleGame(last);
   }
   const row = document.getElementById('statRow');
@@ -520,6 +519,8 @@ const LIB_FILTERS = {
   uninstalled: { label: 'Not installed', test: (g) => !g.path || !!g.uninstalled },
   updates: { label: 'Updates', test: (g) => !!updateItemForGame(g) },
   missing: { label: 'File missing', test: (g) => !!g.missing },
+  finished: { label: 'Finished', test: (g) => !!g.finished },
+  nocover: { label: 'No cover', test: (g) => !g.cover },
 };
 function renderLibFilters(base) {
   const box = document.getElementById('libFilters');
@@ -539,7 +540,50 @@ function renderLibFilters(base) {
     b.addEventListener('click', () => { libFilter = k; renderGames(); });
     box.append(b);
   }
+  if (counts.nocover > 0) {
+    const f = make('button', 'lf lf-find', 'Find covers');
+    f.type = 'button';
+    f.title = 'Look for cover art for every game that has none';
+    f.addEventListener('click', async () => {
+      f.disabled = true;
+      const n = await window.launcher.refreshCovers();
+      showToast(n ? `Looking for ${n} cover${n === 1 ? '' : 's'}…` : 'Nothing to look for.');
+      setTimeout(() => { f.disabled = false; }, 4000);
+    });
+    box.append(f);
+  }
 }
+
+// First letter used by the A-Z jump bar. Digits and symbols go under #.
+function letterOf(name) {
+  const c = (String(name).trim().match(/[\p{L}\p{N}]/u) || ['#'])[0].toUpperCase();
+  return /[A-Z]/.test(c) ? c : '#';
+}
+function renderLetterBar(visibleGames) {
+  const bar = document.getElementById('letterBar');
+  const byName = (settings.sort || 'recent') === 'name';
+  bar.replaceChildren();
+  const letters = [...new Set(visibleGames.map((g) => letterOf(g.name)))].sort((a, b) => (a === '#' ? -1 : b === '#' ? 1 : a.localeCompare(b)));
+  bar.hidden = !(byName && visibleGames.length > 14 && letters.length > 1);
+  if (bar.hidden) return;
+  for (const l of letters) {
+    const b = make('button', 'letter', l);
+    b.type = 'button';
+    b.setAttribute('aria-label', `Jump to ${l}`);
+    b.addEventListener('click', () => {
+      const first = grid.querySelector(`.game[data-letter="${l}"]`);
+      if (first) first.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+    bar.appendChild(b);
+  }
+}
+// The second search box (in the sticky bar) and the one by the hero share one search.
+(() => {
+  const a = document.getElementById('search'), b = document.getElementById('libSearch2');
+  if (!a || !b) return;
+  b.addEventListener('input', () => { a.value = b.value; a.dispatchEvent(new Event('input', { bubbles: true })); });
+  a.addEventListener('input', () => { if (b.value !== a.value) b.value = a.value; });
+})();
 
 function renderGames(opts = {}) {
   const isFav = tab === 'favorites';
@@ -557,13 +601,13 @@ function renderGames(opts = {}) {
 
   const hasGames = games.length > 0;
   emptyState.hidden = hasGames;
+  if (!hasGames) paintSetup();
   libraryBlock.hidden = !hasGames;
   emptyFavs.hidden = !(isFav && hasGames && favs.length === 0);
   renderFeatured();
   renderFresh();
   paintHero(base, isFav);
   if (typeof renderFriendsPlaying === 'function') renderFriendsPlaying();
-  updateDiscover();
   updateDownloads();
 
   const q = query.trim().toLowerCase();
@@ -581,9 +625,11 @@ function renderGames(opts = {}) {
 
   grid.replaceChildren();
   gridGames = visible;
+  renderLetterBar(visible);
   visible.forEach((g, i) => {
     const el = document.createElement('article');
     el.className = 'game' + (g.running ? ' is-running' : '');
+    el.dataset.letter = letterOf(g.name);
     el.style.setProperty('--glow', glowFor(g));
     if (intro) {
       el.classList.add('rise');
@@ -671,6 +717,78 @@ function linkButton(label, onClick, extraClass = '') {
 }
 
 // ---------- Rendering: stats ----------
+// Achievements come from numbers Zruxr already tracks (see achievements.js).
+function achievementStats() {
+  const played = games.filter((g) => (g.playTimeSeconds || 0) > 0);
+  return {
+    hours: games.reduce((s, g) => s + (g.playTimeSeconds || 0), 0) / 3600,
+    played: played.length,
+    owned: games.length,
+    longest: played.reduce((m, g) => Math.max(m, g.playTimeSeconds || 0), 0) / 3600,
+    finished: games.filter((g) => g.finished).length,
+    favorites: games.filter((g) => g.favorite).length,
+    friends: friendsData && Array.isArray(friendsData.friends) ? friendsData.friends.length : 0,
+    sources: Array.isArray(sourceList) ? sourceList.length : 0,
+  };
+}
+function allAchievements() { return window.ZR_ACH ? window.ZR_ACH.evaluate(achievementStats()) : []; }
+
+// Tell the person once about each new one. The first run only records what they already have.
+async function checkAchievementToasts() {
+  if (!games.length) return;
+  if (performance.now() < 8000) { setTimeout(checkAchievementToasts, 8200 - performance.now()); return; } // let friends and sources load first, so they are not announced as new
+  const list = allAchievements();
+  const done = list.filter((a) => a.done).map((a) => a.id);
+  const seen = Array.isArray(settings.seenAch) ? settings.seenAch : null;
+  if (seen && done.every((id) => seen.includes(id))) return;
+  const fresh = seen ? list.filter((a) => a.done && !seen.includes(a.id)) : [];
+  try { settings = await window.launcher.setSettings({ seenAch: done }); } catch {}
+  for (const a of fresh.slice(0, 3)) showToast(`Achievement unlocked: ${a.name}`, 'info');
+}
+
+function renderMilestones() {
+  const list = allAchievements();
+  const box = document.getElementById('milesList');
+  box.replaceChildren();
+  const order = { gold: 0, silver: 1, bronze: 2 };
+  // finished first (best tier first), then the nearest to being done
+  const sorted = [...list].sort((x, y) => (y.done - x.done) || (x.done ? order[x.tier] - order[y.tier] : (y.have / y.need) - (x.have / x.need)));
+  for (const a of sorted) {
+    const b = make('div', `mile ${a.tier}` + (a.done ? ' on' : ''));
+    const top = make('div', 'mile-top');
+    top.append(make('span', 'mile-tier'), make('div', 'mile-name', a.name));
+    b.appendChild(top);
+    b.appendChild(make('div', 'mile-sub', a.done ? a.desc : `${a.desc} ${Math.floor(a.have)} of ${a.need}`));
+    const bar = make('div', 'mile-bar');
+    const fill = make('div', 'mile-fill');
+    fill.style.setProperty('width', Math.min(100, Math.round((a.have / a.need) * 100)) + '%');
+    bar.appendChild(fill);
+    b.appendChild(bar);
+    box.appendChild(b);
+  }
+  document.getElementById('milesSub').textContent = `${list.filter((a) => a.done).length} of ${list.length} unlocked`;
+}
+
+// First-launch checklist, shown while the library is empty. Ticks itself off from what already exists.
+let setupToken = 0;
+async function paintSetup() {
+  const token = ++setupToken;
+  const mark = (step, done) => { const li = document.querySelector(`.setup-step[data-step="${step}"]`); if (li) li.classList.toggle('done', !!done); };
+  mark('games', games.length > 0);
+  try {
+    const [src, deb] = await Promise.all([window.launcher.sourcesList(), window.launcher.debridState()]);
+    if (token !== setupToken) return;
+    mark('source', Array.isArray(src) && src.length > 0);
+    mark('debrid', !!(deb && deb.connected));
+  } catch {}
+}
+function openSettingsAt(selector) {
+  setTab('settings');
+  setTimeout(() => { const el = document.querySelector(selector); if (el) { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); } }, 250);
+}
+document.getElementById('emptyDebridBtn').addEventListener('click', () => openSettingsAt('#debridToken'));
+document.getElementById('emptyThemeBtn').addEventListener('click', () => openSettingsAt('#themePicker, [data-theme-pick], .theme-grid'));
+
 function renderStats() {
   const total = games.reduce((s, g) => s + (g.playTimeSeconds || 0), 0);
   const playedGames = games.filter((g) => g.playTimeSeconds > 0);
@@ -717,6 +835,8 @@ function renderStats() {
   addTile('Daily average', av, au, 'Over the last 7 days');
   const best = days.reduce((m, d) => (d.seconds > m.seconds ? d : m), days[0]);
   addTile('Busiest day', best.seconds ? best.label : '—', '', best.seconds ? hoursText(best.seconds) : 'No play yet this week', true);
+
+  renderMilestones();
 
   // Weekly chart
   const chart = document.getElementById('weekChart');
@@ -786,7 +906,6 @@ function renderSettings() {
   document.getElementById('optDlParallel').value = String(settings.dlParallel || 3);
   paintAccentOption();
   loadDebrid();
-  document.getElementById('optDiscover').checked = settings.showDiscover !== false;
   document.getElementById('optDownloads').checked = settings.showDownloads !== false;
 
   document.getElementById('optTray').checked = settings.closeToTray !== false;
@@ -818,11 +937,24 @@ function customColours() {
   return { bg: HEX6.test(c.bg) ? c.bg : CUSTOM_DEFAULT.bg, text: HEX6.test(c.text) ? c.text : CUSTOM_DEFAULT.text, accent: HEX6.test(c.accent) ? c.accent : CUSTOM_DEFAULT.accent };
 }
 // The custom theme only sets three colours; styles.css works out panels, lines and muted text from them.
-function applyCustomTheme(c = customColours()) {
+// Text that is too close to the background colour makes the whole app unreadable, so the applied text colour
+// is nudged to white or black when the contrast is too low. The saved colours stay exactly as picked.
+function readableText(bg, text) {
+  const chan = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+  const L = (hex) => { const n = parseInt(hex.slice(1), 16); return 0.2126 * chan((n >> 16) & 255) + 0.7152 * chan((n >> 8) & 255) + 0.0722 * chan(n & 255); };
+  const ratio = (a, b) => (Math.max(L(a), L(b)) + 0.05) / (Math.min(L(a), L(b)) + 0.05);
+  if (ratio(bg, text) >= 4.5) return { text, nudged: false };
+  return { text: L(bg) > 0.4 ? '#14141a' : '#f2f3f7', nudged: true };
+}
+let customWarned = false;
+function applyCustomTheme(c = customColours(), warn = false) {
   const root = document.documentElement.style;
   const lum = (hex) => { const n = parseInt(hex.slice(1), 16); return (0.2126 * (n >> 16) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255)) / 255; };
+  const r = readableText(c.bg, c.text);
+  if (warn && r.nudged && !customWarned) { customWarned = true; showToast("That text colour is too close to the background to read, so Zruxr is showing it in black or white instead.", 'info'); }
+  if (!r.nudged) customWarned = false;
   root.setProperty('--cu-bg', c.bg);
-  root.setProperty('--cu-text', c.text);
+  root.setProperty('--cu-text', r.text);
   root.setProperty('--cu-accent', c.accent);
   root.setProperty('--cu-ink', accentInk(c.accent));
   root.setProperty('--cu-scheme', lum(c.bg) > 0.5 ? 'light' : 'dark');
@@ -861,7 +993,7 @@ document.getElementById('themePicker').addEventListener('click', (e) => {
 
 const cuNow = () => ({ bg: document.getElementById('cuBg').value, text: document.getElementById('cuText').value, accent: document.getElementById('cuAccent').value });
 for (const id of ['cuBg', 'cuText', 'cuAccent']) {
-  document.getElementById(id).addEventListener('input', () => applyCustomTheme(cuNow())); // live preview
+  document.getElementById(id).addEventListener('input', () => applyCustomTheme(cuNow(), true)); // live preview
   document.getElementById(id).addEventListener('change', () => saveSettings({ customTheme: cuNow() }));
 }
 document.getElementById('cuReset').addEventListener('click', () => saveSettings({ customTheme: null }));
@@ -876,15 +1008,24 @@ document.getElementById('optShowHost').addEventListener('change', (e) => saveSet
 document.getElementById('optSplash').addEventListener('change', (e) => { saveSettings({ startupAnimation: e.target.checked }); document.getElementById('optSplashTrail').disabled = !e.target.checked; });
 document.getElementById('optSplashTrail').addEventListener('change', (e) => saveSettings({ splashTrail: e.target.checked }));
 document.getElementById('optDownloads').addEventListener('change', (e) => saveSettings({ showDownloads: e.target.checked }).then(updateDownloads));
-document.getElementById('optDiscover').addEventListener('change', async (e) => {
-  await saveSettings({ showDiscover: e.target.checked });
-  if (e.target.checked && !discover.sections.length) loadDiscover(false);
-  updateDiscover();
-});
 document.getElementById('scanNow').addEventListener('click', () => openScan());
 document.getElementById('optStartup').addEventListener('change', (e) => saveSettings({ startWithWindows: e.target.checked }));
 document.getElementById('manageAccount').addEventListener('click', () => setAccountOpen(true));
 document.getElementById('openData').addEventListener('click', () => window.launcher.openDataFolder());
+
+// Recent page errors, kept for the debug info.
+const pageErrors = [];
+window.addEventListener('error', (e) => { pageErrors.push(String(e.message || e.error || 'error')); if (pageErrors.length > 20) pageErrors.shift(); });
+window.addEventListener('unhandledrejection', (e) => { pageErrors.push(String((e.reason && e.reason.message) || e.reason || 'rejected')); if (pageErrors.length > 20) pageErrors.shift(); });
+document.getElementById('copyDebug').addEventListener('click', async (ev) => {
+  const btn = ev.currentTarget;
+  try {
+    const text = await window.launcher.debugInfo(pageErrors);
+    await navigator.clipboard.writeText(text);
+    btn.textContent = 'Copied';
+  } catch { btn.textContent = 'Could not copy'; }
+  setTimeout(() => { btn.textContent = 'Copy'; }, 1800);
+});
 document.getElementById('refreshCovers').addEventListener('click', async () => {
   const n = await window.launcher.refreshCovers();
   showToast(n ? `Looking for ${n} cover${n === 1 ? '' : 's'}…` : 'Every game already has a cover.', 'info');
@@ -903,6 +1044,7 @@ function render(opts = {}) {
   favCount.hidden = favs === 0;
   moveInk();
 
+  checkAchievementToasts();
   if (tab === 'stats') renderStats();
   else if (tab === 'settings') renderSettings();
   else if (tab === 'friends') return; // placeholder page, nothing to draw yet
@@ -1151,6 +1293,7 @@ async function changeAvatar() {
   if (res.ok) {
     profileAvatar.file = res.avatar;
     paintAvatar();
+    paintMeAv();
     showToast('Profile picture updated.', 'info');
   } else if (res.error) {
     showToast(res.error);
@@ -1218,6 +1361,8 @@ async function openDialog(mode, game) {
   fArgs.value = game?.launchArgs || '';
   fAddMin.value = '';
   fNotes.value = game?.notes || '';
+  document.getElementById('fFinished').checked = !!game?.finished;
+  paintShots(game?.shotsDir ? game.id : null);
   document.getElementById('shotsText').value = game?.shotsDir || '';
   document.getElementById('shotsOpen').hidden = !game?.shotsDir;
   document.getElementById('filesNote').textContent = FILES_NOTE;
@@ -1316,6 +1461,7 @@ async function loadExeSuggestions(id) {
   if (!id) return;
   let list = [];
   try { list = await window.launcher.suggestExes(id); } catch {}
+  if (!Array.isArray(list)) list = [];
   if (!form || form.id !== id || list.length < 2) return; // nothing else to choose from
   for (const f of list) {
     const b = document.createElement('button');
@@ -1387,6 +1533,7 @@ document.getElementById('gameForm').addEventListener('submit', async (e) => {
       launchArgs: optSection.hidden ? undefined : fArgs.value,
       addMinutes: optSection.hidden ? undefined : Number(fAddMin.value) || 0,
       notes: optSection.hidden ? undefined : fNotes.value,
+      finished: optSection.hidden ? undefined : document.getElementById('fFinished').checked,
     });
   }
   dialog.close();
@@ -1397,123 +1544,6 @@ document.getElementById('addBtn').addEventListener('click', () => openDialog('ad
 document.getElementById('emptyAddBtn').addEventListener('click', () => openDialog('add'));
 document.getElementById('scanBtn').addEventListener('click', () => openScan());
 document.getElementById('emptyScanBtn').addEventListener('click', () => openScan());
-
-// ---------- Discover: a slim row of what's popular on Steam ----------
-const discoverEl = document.getElementById('discover');
-const discoverTabsEl = document.getElementById('discoverTabs');
-const discoverRowEl = document.getElementById('discoverRow');
-
-function discoverCard(it) {
-  const card = make('button', 'dcard');
-  card.type = 'button';
-  card.title = `${it.name} (opens on Steam)`;
-  const img = make('div', 'dimg');
-  if (it.image) img.style.backgroundImage = `url("cover://discover/${encodeURIComponent(it.image)}")`;
-  else img.style.background = `linear-gradient(135deg, hsl(${hueFor(it.name)} 38% 24%), hsl(${hueFor(it.name)} 38% 9%))`;
-  if (it.discount) img.appendChild(make('span', 'dbadge', `-${it.discount}%`));
-  card.append(img, make('div', 'dname', it.name), make('div', 'dprice' + (it.price === 'Free' ? ' free' : ''), it.price || '\u00a0'));
-  card.addEventListener('click', () => window.launcher.discoverOpen(it.id));
-  return card;
-}
-
-function buildDiscover() {
-  const sections = discover.sections || [];
-  if (!sections.some((s) => s.id === discoverTab)) discoverTab = sections[0] ? sections[0].id : '';
-  discoverTabsEl.replaceChildren();
-  for (const s of sections) {
-    const b = make('button', 'dtab' + (s.id === discoverTab ? ' on' : ''), s.title);
-    b.type = 'button';
-    b.addEventListener('click', () => {
-      discoverTab = s.id;
-      buildDiscover();
-    });
-    discoverTabsEl.appendChild(b);
-  }
-  discoverRowEl.replaceChildren();
-  discoverRowEl.scrollLeft = 0;
-  discoverTarget = null;
-  const sec = sections.find((s) => s.id === discoverTab);
-  if (sec) sec.items.forEach((it) => discoverRowEl.appendChild(discoverCard(it)));
-}
-
-function updateDiscover() {
-  const show = tab === 'library' && !query.trim() && settings.showDiscover !== false && (discover.sections || []).length > 0;
-  discoverEl.hidden = !show;
-}
-
-async function loadDiscover(force) {
-  try {
-    discover = await window.launcher.discoverGet(!!force);
-  } catch {
-    discover = { sections: [] };
-  }
-  if (!discover || !Array.isArray(discover.sections)) discover = { sections: [] };
-  buildDiscover();
-  updateDiscover();
-}
-
-// Scrolling the row: one eased glide shared by the arrows and the mouse wheel.
-let discoverTarget = null;
-let discoverRaf = 0;
-const discoverMax = () => Math.max(0, discoverRowEl.scrollWidth - discoverRowEl.clientWidth);
-
-function discoverGlide(to) {
-  discoverTarget = Math.max(0, Math.min(discoverMax(), to));
-  if (discoverRaf) return;
-  const tick = () => {
-    if (discoverTarget === null) {
-      discoverRaf = 0;
-      return;
-    }
-    discoverTarget = Math.min(discoverTarget, discoverMax()); // the row may have shrunk meanwhile
-    const diff = discoverTarget - discoverRowEl.scrollLeft;
-    if (Math.abs(diff) <= 1) {
-      discoverRowEl.scrollLeft = discoverTarget;
-      discoverTarget = null;
-      discoverRaf = 0;
-      return;
-    }
-    const before = discoverRowEl.scrollLeft;
-    discoverRowEl.scrollLeft += Math.sign(diff) * Math.max(1, Math.abs(diff) * 0.18);
-    if (discoverRowEl.scrollLeft === before) {
-      // it can't move (row hidden or already at its end): stop instead of spinning
-      discoverTarget = null;
-      discoverRaf = 0;
-      return;
-    }
-    discoverRaf = requestAnimationFrame(tick);
-  };
-  discoverRaf = requestAnimationFrame(tick);
-}
-
-function scrollDiscover(dir) {
-  const card = discoverRowEl.firstElementChild;
-  const gap = parseFloat(getComputedStyle(discoverRowEl).columnGap) || 0;
-  const step = card ? (card.offsetWidth + gap) * 3 : discoverRowEl.clientWidth * 0.8;
-  discoverGlide((discoverTarget === null ? discoverRowEl.scrollLeft : discoverTarget) + dir * step);
-}
-
-// Mouse wheel over the row scrolls it sideways. At either end the wheel goes back to the
-// page, so the row never traps the scroll. Trackpad side-swipes are left to the browser.
-discoverRowEl.addEventListener(
-  'wheel',
-  (e) => {
-    if (e.ctrlKey || Math.abs(e.deltaX) > Math.abs(e.deltaY) || !e.deltaY) return;
-    const from = discoverTarget === null ? discoverRowEl.scrollLeft : discoverTarget;
-    if ((e.deltaY < 0 && from <= 0) || (e.deltaY > 0 && from >= discoverMax() - 1)) return;
-    e.preventDefault();
-    const px = e.deltaMode === 1 ? e.deltaY * 40 : e.deltaMode === 2 ? e.deltaY * discoverRowEl.clientWidth : e.deltaY;
-    discoverGlide(from + px * 1.6);
-  },
-  { passive: false }
-);
-document.getElementById('discoverPrev').addEventListener('click', () => scrollDiscover(-1));
-document.getElementById('discoverNext').addEventListener('click', () => scrollDiscover(1));
-document.getElementById('discoverHide').addEventListener('click', async () => {
-  await saveSettings({ showDiscover: false });
-  updateDiscover();
-  showToast('Discover is hidden. Turn it back on in Settings.', 'info');
-});
 
 // ---------- Scan this PC for games ----------
 const scanDialog = document.getElementById('scanDialog');
@@ -1965,6 +1995,30 @@ document.addEventListener('keydown', (e) => {
 
 
 // ---------- Edit dialog: screenshots folder, check files, move game ----------
+// Newest screenshots from the chosen folder, as small pictures. A click opens one.
+let shotsToken = 0;
+async function paintShots(id) {
+  const box = document.getElementById('shotsGallery');
+  const token = ++shotsToken;
+  box.replaceChildren();
+  box.hidden = true;
+  if (!id) return;
+  let r;
+  try { r = await window.launcher.shotsList(id); } catch { return; }
+  if (token !== shotsToken || !r || !r.items || !r.items.length) return;
+  for (const it of r.items) {
+    if (typeof it.thumb !== 'string' || !it.thumb.startsWith('data:image/jpeg;base64,')) continue;
+    const b = make('button', 'shot');
+    b.type = 'button';
+    b.title = it.name;
+    const img = document.createElement('img');
+    img.src = it.thumb; img.alt = it.name; img.loading = 'lazy';
+    b.appendChild(img);
+    b.addEventListener('click', () => window.launcher.shotsShow(id, it.name));
+    box.appendChild(b);
+  }
+  box.hidden = !box.children.length;
+}
 const FILES_NOTE = 'Check files remembers every file the first time and compares later, so a missing or changed file shows up. Move game works for games Zruxr installed.';
 document.getElementById('shotsPick').addEventListener('click', async () => {
   if (!form || !form.id) return;
@@ -1972,6 +2026,7 @@ document.getElementById('shotsPick').addEventListener('click', async () => {
   if (!r.ok) return showToast(r.error || 'Could not set that folder.');
   document.getElementById('shotsText').value = r.dir || '';
   document.getElementById('shotsOpen').hidden = !r.dir;
+  paintShots(r.dir ? form.id : null);
   if (r.dir && !r.canceled) { const g = games.find((x) => x.id === form.id); if (g) g.shotsDir = r.dir; }
 });
 document.getElementById('shotsOpen').addEventListener('click', async () => {
@@ -2040,8 +2095,10 @@ function applyBigPicture() {
   const on = !!settings.bigPicture;
   document.documentElement.classList.toggle('big', on);
   document.getElementById('optBig').checked = on;
+  document.getElementById('optPops').checked = settings.friendPopups !== false;
   if (bigApplied !== on) { if (bigApplied !== null || on) window.launcher.setFullscreen(on); bigApplied = on; }
 }
+document.getElementById('optPops').addEventListener('change', (e) => saveSettings({ friendPopups: e.target.checked }));
 document.getElementById('optBig').addEventListener('change', (e) => saveSettings({ bigPicture: e.target.checked }));
 document.addEventListener('keydown', (e) => { if (e.key === 'F11') { e.preventDefault(); saveSettings({ bigPicture: !settings.bigPicture }); } });
 
@@ -2211,21 +2268,56 @@ document.getElementById('backupLoad').addEventListener('click', async () => {
 
 // ---------- What's new after an update ----------
 const WHATS_NEW = {
-  '3.3.2': [
+  '4.0.0': [
+    'The Friends page is rebuilt into sections: Friends, Messages, Activity, Requests and Privacy, with search, bigger pictures and a \u22ef menu on every friend.',
+    'Messages shows your last chat with each friend, newest first, with unread counts.',
+    'Activity shows who is playing right now and what your friends played lately.',
+    'Safer: only the launcher window can talk to the app, and game names and labels are always shown as plain text.',
+    'New server setup is one file: docs/friends-setup-all.sql. Run it once in Supabase.',
+  ],
+  '3.5.4': [
+    'Game names are cleaned: no more "Free Download", version tags or "Repack" in your Library, Stats or friends\' profiles.',
+  ],
+  '3.5.3': [
+    'Messages show Sent and Seen, a New messages line, and Today/Yesterday labels. Run docs/friends-setup-all.sql once to get Seen.',
+    'Sending shows right away and tells you if it failed, with Try again.',
+    'Clearer Windows window buttons, a better fit for short windows, and a handful of bug fixes.',
+  ],
+  '3.5.2': [
+    'Friend popups: a card when a friend comes online or starts a game, and a catch-up of what they played while you were away. Switch them off in Settings.',
+    'New messages pop up with what your friend wrote, with a Reply button. Run docs/friends-setup-all.sql once to show the text.',
+    'Games downloaded from a source keep the same cover in your Library that Downloads showed.',
+  ],
+  '3.5.0': [
+    'Profile cards: bio, banner, colour, showcase games and badges. Run docs/friends-setup-all.sql once to show them to friends.',
+    '22 achievements with progress, and a pop-up when you unlock one.',
+    'Library: a search box and an A-Z jump bar that stay at the top, and nicer posters for games without a cover.',
+    'Add a source from a file or by pasting it, and big or slow lists now load. Discover was removed.',
+  ],
+  '3.4.0': [
+    'Friends can see each other\u2019s profile pictures and send messages. Run docs/friends-setup-all.sql once to switch it on.',
+    'Screenshot gallery in a game\u2019s Edit window, plus Milestones on the Stats page.',
+    'Library: No cover filter, Find covers button, and a Finished filter.',
+    'A setup checklist on first launch, and Copy debug info in Settings.',
     'TorBox works as a download account, next to Real-Debrid and AllDebrid.',
     'Big Picture mode (F11) with controller support: D-pad to move, A to select, B to go back.',
+    'New library views: Grid, List and Compact. Pick one next to the sort box.',
+    'New Custom theme: choose your own background, text and accent colours in Settings.',
     'In a game\'s Edit window: Check files, Move game, notes and a screenshots folder.',
     'Save backups can also be copied to a folder like OneDrive. New \u201cPick for me\u201d button.',
     'Fixed: settings changes (themes, toggles, sizes) were not saving.',
-    'New library views: Grid, List and Compact. Pick one next to the sort box.',
-    'New Custom theme: choose your own background, text and accent colours in Settings.',
+  ],
+  '3.3.1': [
     'The big panel now uses the game\'s own art as its backdrop, and the window buttons no longer cover it.',
     'The logo lost its dot, and themes now tint the whole panel and page.',
-    'The account picture and menu no longer touch the edges of the window.',
+  ],
+  '3.3.0': [
     'A whole new look: a side menu, a big panel for the game you played last, rounder covers and smoother animations.',
     'New logo and app icon, and six new themes: Ember, Ocean, Rose, Volt, Nord and Sand.',
     'Press Ctrl+K to jump to any game, page or action.',
-    'Game save backup: pick a save folder in a game\'s Edit window and Zruxr zips it after you play.',
+  ],
+  '3.2.0': [
+    'Game save backup: pick a save folder in a game\'s Edit window and Zruxr zips it after every play session.',
     'Real-Debrid and AllDebrid: connect an account in Settings and more hosts download inside Zruxr.',
     'Launch options, add play time and a desktop shortcut for each game.',
     'Pause all / Resume all, downloads at once, and an accent colour picker.',
@@ -2406,7 +2498,6 @@ async function boot() {
 
   try { settings = await window.launcher.getSettings(); } catch {}
   applyAccent(settings.accent);
-  if (settings.showDiscover !== false) loadDiscover(false); // runs in the background, never delays startup
   applySettings();
   window.launcher.getAppInfo().then((info) => { appInfo = info; if (tab === 'settings') renderSettings(); }).catch(() => {});
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(moveInk);
@@ -2465,7 +2556,6 @@ async function boot() {
 }
 
 // ---------- Downloads: games from the user's sources, on the home page ----------
-const dlSection = document.getElementById('dlSection');
 const dlTabsEl = document.getElementById('dlTabs');
 const dlActiveEl = document.getElementById('dlActive');
 const dlGridEl = document.getElementById('dlGrid');
@@ -3158,10 +3248,9 @@ function askSaveLocation(item) {
     // free space on the drive the game will go to
     const spaceEl = document.getElementById('saveSpace');
     const need = sizeMB(item.size) !== null ? sizeMB(item.size) * 1048576 : 0;
-    let lowSpace = false;
     const goBtn = document.getElementById('saveGo');
     const refreshSpace = async () => {
-      spaceEl.hidden = true; lowSpace = false;
+      spaceEl.hidden = true;
       goBtn.textContent = 'Download';
       let sp = null;
       try { sp = await window.launcher.downloadSpace(picked || ''); } catch { sp = null; }
@@ -3169,7 +3258,7 @@ function askSaveLocation(item) {
       spaceEl.hidden = false;
       spaceEl.className = 'space-note';
       let text = `${bytesText(sp.free)} free on this drive.`;
-      if (need && sp.free < need) { lowSpace = true; spaceEl.classList.add('bad'); text = `This needs about ${bytesText(need)} but only ${bytesText(sp.free)} is free on this drive. Free up space or pick another folder.`; goBtn.textContent = 'Download anyway'; }
+      if (need && sp.free < need) { goBtn.textContent = 'Download anyway'; spaceEl.classList.add('bad'); text = `This needs about ${bytesText(need)} but only ${bytesText(sp.free)} is free on this drive. Free up space or pick another folder.`; goBtn.textContent = 'Download anyway'; }
       else if (need && sp.free < need * 1.6) { spaceEl.classList.add('warn'); text = `${bytesText(sp.free)} free. The download is about ${bytesText(need)}, and unpacking needs extra room, so this may be tight.`; }
       else if (need) text = `${bytesText(sp.free)} free. The download is about ${bytesText(need)}.`;
       spaceEl.textContent = text;
@@ -3258,19 +3347,12 @@ function bigButton(item) {
     btn.title = 'Show in folder';
     onClick = () => window.launcher.downloadShow(d.id);
   }
-  btn.innerHTML = icon + `<span>${label}</span>`;
+  btn.innerHTML = icon; // fixed icon markup only
+  btn.append(make('span', '', String(label))); // the label goes in as text
   btn.addEventListener('click', onClick);
   return btn;
 }
 
-// Decorative download count, stable per title (not real data).
-function fakeDownloads(title) {
-  let h = 0;
-  for (const c of String(title)) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  const n = Math.floor(8000 + ((h % 1000) / 1000) ** 2.2 * 2400000);
-  const t = n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : Math.round(n / 1000) + 'K';
-  return `${t} downloads`;
-}
 
 // Little tags read from the title: version, build, DLC and so on. Real text from the source, nothing made up.
 function titleTags(title) {
@@ -3288,12 +3370,7 @@ function titleTags(title) {
   return out.slice(0, 4);
 }
 
-// ----- Hover panel: a floating card beside the game with what it is and the facts we have -----
-const dlPop = make('div', 'dl-pop');
-dlPop.setAttribute('aria-hidden', 'true');
-document.body.append(dlPop);
-let popTimer = null;
-let popFor = null;
+// ----- Facts shown in the game details view -----
 
 function popFacts(it) {
   const rows = [];
@@ -3312,93 +3389,9 @@ function popFacts(it) {
   return dl;
 }
 
-function fillPop(it, info) {
-  const box = dlPop.querySelector('.dl-pop-about');
-  if (!box) return;
-  box.replaceChildren();
-  if (!info || info.miss) {
-    const why = info && info.miss === 'network'
-      ? `Couldn't reach Steam${info.detail ? ' (' + info.detail + ')' : ''}.`
-      : info && info.tried && info.tried.length ? `No Steam match for "${info.tried[0]}".` : 'No description found for this one.';
-    box.append(make('p', 'dl-pop-desc dim', why));
-    return;
-  }
-  const pics = make('div', 'dl-pop-pics');
-  for (const f of (info.shots || []).slice(0, 3)) {
-    const im = make('img');
-    im.src = `cover://shots/${encodeURIComponent(f)}`;
-    im.alt = '';
-    im.draggable = false;
-    im.addEventListener('load', () => placePop(popFor || document.body));
-    pics.append(im);
-  }
-  if (info.header) {
-    const hd = make('img', 'dl-pop-banner');
-    hd.src = `cover://shots/${encodeURIComponent(info.header)}`;
-    hd.alt = '';
-    hd.draggable = false;
-    dlPop.prepend(hd);
-  }
-  box.append(make('p', 'dl-pop-desc', info.desc));
-  const chips = [...info.genres, ...info.modes];
-  if (chips.length) {
-    const row = make('div', 'dl-info-tags');
-    for (const c of chips) row.append(make('span', 'dl-tag', c));
-    box.append(row);
-  }
-  const bits = [info.developer, info.release, info.metacritic ? `Metacritic ${info.metacritic}` : ''].filter(Boolean);
-  if (bits.length) box.append(make('div', 'dl-pop-meta', bits.join(' · ')));
-  if (pics.children.length) box.append(pics);
-}
 
-function placePop(card) {
-  if (!card || !card.getBoundingClientRect || card === document.body) return;
-  const r = card.getBoundingClientRect();
-  const w = dlPop.offsetWidth, h = dlPop.offsetHeight, gap = 14;
-  const right = r.right + gap + w <= window.innerWidth - 12;
-  const left = right ? r.right + gap : Math.max(12, r.left - gap - w);
-  const top = Math.min(Math.max(72, r.top), Math.max(72, window.innerHeight - h - 12));
-  dlPop.style.left = `${left}px`;
-  dlPop.style.top = `${top}px`;
-  dlPop.classList.toggle('flip', !right);
-  dlPop.style.setProperty('--arrow-y', `${Math.min(Math.max(24, r.top + 60 - top), Math.max(24, h - 30))}px`);
-}
 
-function schedulePop(card, it) {
-  clearTimeout(popTimer);
-  if (popFor === card) return;
-  popTimer = setTimeout(async () => {
-    popFor = card;
-    dlPop.replaceChildren();
-    dlPop.append(make('div', 'dl-info-title', it.title));
-    const tags = titleTags(it.title);
-    if (tags.length) {
-      const row = make('div', 'dl-info-tags');
-      for (const t of tags) row.append(make('span', 'dl-tag', t));
-      dlPop.append(row);
-    }
-    const about = make('div', 'dl-pop-about');
-    about.append(make('div', 'dl-skel'), make('div', 'dl-skel short'));
-    dlPop.append(about, popFacts(it));
-    const labels = (it.sections || []).map((id) => (SECTION_INFO.find((x) => x[0] === id) || [])[1]).filter(Boolean);
-    if (labels.length) dlPop.append(make('div', 'dl-info-cats', labels.join(' · ')));
-    dlPop.classList.add('on');
-    placePop(card);
-    let info = null;
-    try { info = await window.launcher.gameInfo(it.title); } catch { info = null; }
-    if (popFor !== card) return; // moved to another game meanwhile
-    fillPop(it, info);
-    placePop(card);
-  }, 380);
-}
 
-function hidePop() {
-  clearTimeout(popTimer);
-  popFor = null;
-  dlPop.classList.remove('on');
-}
-document.querySelector('main').addEventListener('scroll', hidePop, { passive: true });
-window.addEventListener('blur', hidePop);
 
 // Wide banner card, like a store page: picture behind, title and facts on top, click to open the game's page.
 const infoMemo = new Map();
@@ -3660,7 +3653,6 @@ function renderShelves(shelves) {
     box.append(head, row);
     dlShelvesEl.append(box);
   }
-  hidePop();
 }
 
 
@@ -3677,7 +3669,6 @@ function openDlDetail(id, opts = {}) {
   dlDetailInfo = null;
   dlAdultShown = false;
   dlSurpriseOn = !!opts.surprise;
-  hidePop();
   document.querySelector('#pageDownloads .page-head').hidden = true;
   document.getElementById('dlSection').hidden = true;
   dlDetailEl.hidden = false;
@@ -3751,7 +3742,7 @@ function paintDlDetail(it, info) {
   if (bits.filter(Boolean).length) for (const b of bits.filter(Boolean)) facts.append(make('p', 'dd-fact', b));
   else facts.append(make('p', 'dd-fact dim', info === undefined ? 'Loading details…' : info ? (info.miss === 'network' ? "Couldn't reach Steam for details." : 'No Steam details found for this one.') : 'No Steam details found for this one.'));
   if (ok && info.desc) facts.append(make('p', 'dd-desc', info.desc));
-  const chips = ok ? [...info.genres, ...info.modes] : titleTags(it.title);
+  const chips = ok ? [...(info.genres || []), ...(info.modes || [])] : titleTags(it.title);
   if (chips.length) { const row = make('div', 'dl-info-tags'); for (const c of chips) row.append(make('span', 'dl-tag', c)); facts.append(row); }
   main.append(facts);
   const media = ok ? [
@@ -3915,7 +3906,6 @@ function renderDlGrid() {
 
   dlGridEl.replaceChildren();
   shown.forEach((it) => dlGridEl.append(dlCard(it)));
-  hidePop();
 }
 
 window.launcher.onSourcesChanged(() => loadSourcesData()); // sources were re-read in the background
@@ -3985,6 +3975,43 @@ function renderSourceList() {
     srcList.append(row);
   }
 }
+
+// Shared by the file and paste buttons: show the result the same way the link box does.
+async function finishAddSource(promise, btn, idleText) {
+  btn.disabled = true;
+  showSrcMsg('Reading the list…', 'info');
+  try {
+    const added = await promise;
+    if (!added) { showSrcMsg(''); return; } // the file picker was cancelled
+    showSrcMsg('');
+    dlGridKey = '';
+    dlSource = 'all';
+    await loadSourcesData();
+    sourceDialog.close();
+    if (settings.showDownloads === false) { settings = await window.launcher.setSettings({ showDownloads: true }); renderSettings(); }
+    updateDownloads();
+    setTab('downloads');
+    showToast(`Added ${added.name || 'list'}: ${added.count || 0} file${added.count === 1 ? '' : 's'} ready to download.`, 'info');
+  } catch (err) {
+    showSrcMsg(cleanIpcError(err));
+  } finally {
+    btn.disabled = false;
+    btn.textContent = idleText;
+  }
+}
+document.getElementById('srcFileBtn').addEventListener('click', (e) => finishAddSource(window.launcher.sourcesAddFile(), e.currentTarget, 'Choose a file'));
+document.getElementById('srcPasteBtn').addEventListener('click', () => {
+  const box = document.getElementById('srcPasteBox');
+  box.hidden = !box.hidden;
+  if (!box.hidden) document.getElementById('srcPasteText').focus();
+});
+document.getElementById('srcPasteAdd').addEventListener('click', (e) => {
+  const text = document.getElementById('srcPasteText').value;
+  const name = document.getElementById('srcPasteName').value;
+  finishAddSource(window.launcher.sourcesAddText(text, name), e.currentTarget, 'Add pasted list').then(() => {
+    if (!sourceDialog.open) { document.getElementById('srcPasteText').value = ''; document.getElementById('srcPasteName').value = ''; document.getElementById('srcPasteBox').hidden = true; }
+  });
+});
 
 function openSourceDialog() {
   showSrcMsg('');
@@ -4260,6 +4287,21 @@ document.getElementById('updateLater').addEventListener('click', () => {
 
 
 // ---------- Friends ----------
+// Friends on older versions may still send names like "Ironbound Free Download [v1.2 + DLC]". Show the clean title.
+const JUNK_NAME = /free[\s._-]*(pc[\s._-]*)?(game[\s._-]*)?downloads?|downloads?[\s._-]*free|\brepack\b|[\[(][^\])]*(\bv\d|build|repack|multi\d*|dlc|update|crack|fitgirl|dodi|elamigos|goldberg|steam|gog|free)[^\])]*[\])]/i;
+function niceName(name) {
+  const s = String(name || '');
+  if (!JUNK_NAME.test(s)) return s;
+  const c = s.replace(/free[\s._-]*(pc[\s._-]*)?(game[\s._-]*)?downloads?|downloads?[\s._-]*free/gi, ' ')
+    .replace(/[\[(\{].*?[\])\}]/g, ' ').replace(/\brepack\b/gi, ' ').replace(/[_]+/g, ' ')
+    .replace(/(?<=[a-z0-9])\.(?=[a-z0-9])/gi, ' ').replace(/\s+(v|ver|version)\.?\s?\d.*$/i, ' ')
+    .replace(/\s+/g, ' ').replace(/^[\s\-:]+|[\s\-:]+$/g, '');
+  return c.length >= 2 ? c : s;
+}
+function tidyFriendData(d) {
+  if (d && Array.isArray(d.friends)) for (const f of d.friends) { if (f.playing) f.playing = niceName(f.playing); if (f.last_game) f.last_game = niceName(f.last_game); }
+  return d;
+}
 let friendsData = null; // { me, friends, incoming, outgoing }
 let friendsTimer = null;
 const friendsEl = {
@@ -4310,7 +4352,8 @@ async function loadFriends() {
     if (res.code !== 'not_set_up' && res.code !== 'signed_out') { friendsEl.main.hidden = !friendsData; friendsMsg(res.error); }
     return;
   }
-  friendsData = res.data;
+  friendsData = tidyFriendData(res.data);
+  friendPulse(res.data);
   friendsEl.signedOut.hidden = true; friendsEl.setup.hidden = true; friendsEl.main.hidden = false;
   renderFriends();
 }
@@ -4321,53 +4364,131 @@ function setFriendsBadge(n) {
 }
 
 const AVATAR_COLORS = ['#6d8cff', '#a78bfa', '#f472b6', '#f87171', '#fb923c', '#facc15', '#4ade80', '#2dd4bf'];
-function paintFriendAv(el, name, color) {
-  el.textContent = (name[0] || '?').toUpperCase();
+// A friend's picture arrives from the server, so only a small jpeg/png data URL is ever used.
+function safeAvatarUrl(v) {
+  return typeof v === 'string' && v.length <= 40000 && /^data:image\/(jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(v) ? v : null;
+}
+function paintFriendAv(el, name, color, avatar) {
   if (color && /^#[0-9a-fA-F]{6}$/.test(color)) { el.style.background = `${color}33`; el.style.borderColor = color; }
   else { el.style.background = ''; el.style.borderColor = ''; }
+  const img = safeAvatarUrl(avatar);
+  el.classList.toggle('has-img', !!img);
+  if (img) { el.textContent = ''; el.style.backgroundImage = `url("${img}")`; }
+  else el.textContent = (name[0] || '?').toUpperCase();
 }
 const ownsGame = (name) => games.find((g) => g.name.toLowerCase() === String(name).toLowerCase());
 const runningGame = () => games.find((g) => g.running);
 
+// The small ⋯ menu on a friend row. Only one is open at a time; Escape or a click elsewhere closes it.
+function closeFriendMenus(except) {
+  for (const m of document.querySelectorAll('.fr-menu')) {
+    if (m === except) continue;
+    m.hidden = true;
+    const t = m.parentElement && m.parentElement.querySelector('.fr-more');
+    if (t) t.setAttribute('aria-expanded', 'false');
+  }
+}
+document.addEventListener('click', (e) => { if (!e.target.closest('.fr-more-wrap')) closeFriendMenus(); });
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  const open = document.querySelector('.fr-menu:not([hidden])');
+  if (!open) return;
+  const t = open.parentElement.querySelector('.fr-more');
+  closeFriendMenus();
+  if (t) t.focus();
+});
+
+function friendPresence(f) {
+  if (f.playing) return 'on';
+  if (f.status === 'busy') return 'busy';
+  if (f.status === 'offline') return 'off';
+  return '';
+}
+
 function friendRow(f) {
-  const row = make('div', 'friend');
-  const av = make('div', 'friend-av');
-  paintFriendAv(av, f.username, f.avatar_color);
+  const row = make('div', 'friend fr-row' + (f.playing ? ' is-playing' : ''));
+  const av = make('div', 'friend-av fr-av');
+  paintFriendAv(av, f.username, f.avatar_color, f.avatar);
+  const pres = friendPresence(f);
+  if (pres) av.classList.add(pres);
+  av.title = 'View profile';
+  av.addEventListener('click', () => openProfile(f));
   const info = make('div', 'friend-info');
+  const top = make('div', 'fr-nameline');
   const nameBtn = make('button', 'friend-name link-name', f.username);
   nameBtn.type = 'button';
   nameBtn.title = 'View profile';
   nameBtn.addEventListener('click', () => openProfile(f));
-  info.append(nameBtn);
+  top.append(nameBtn);
+  if (f.status === 'busy') top.append(make('span', 'fr-tag busy', 'Busy'));
+  else if (f.status === 'offline') top.append(make('span', 'fr-tag', 'Offline'));
+  info.append(top);
   let status;
-  if (f.playing) status = make('div', 'friend-status playing', `Playing ${f.playing}`);
-  else if (f.last_game) status = make('div', 'friend-status', `Last played ${f.last_game}${f.last_played ? ' · ' + ago(f.last_played) : ''}`);
+  if (f.playing) {
+    status = make('div', 'friend-status playing', `Playing ${f.playing}`);
+  } else if (f.last_game) status = make('div', 'friend-status', `Last played ${f.last_game}${f.last_played ? ' · ' + ago(f.last_played) : ''}`);
   else status = make('div', 'friend-status', 'Activity hidden or nothing played yet');
   info.append(status);
   if (f.total_seconds) info.append(make('div', 'friend-hours', friendHours(f.total_seconds)));
-  if (f.playing) av.classList.add('on');
-  else if (f.status === 'busy') av.classList.add('busy');
+
   const acts = make('div', 'row-actions');
-  acts.append(
-    miniBtn('Invite', async () => {
+  const unread = Number(f.unread) || 0;
+  const msgBtn = miniBtn('Message', () => openChat(f), unread > 0);
+  if (unread > 0) msgBtn.append(make('span', 'unread-dot', String(Math.min(99, unread))));
+  const profBtn = miniBtn('Profile', () => openProfile(f));
+
+  const wrap = make('div', 'fr-more-wrap');
+  const more = make('button', 'btn sm fr-more', '⋯');
+  more.type = 'button';
+  more.title = `More for ${f.username}`;
+  more.setAttribute('aria-label', `More for ${f.username}`);
+  more.setAttribute('aria-haspopup', 'menu');
+  more.setAttribute('aria-expanded', 'false');
+  const menu = make('div', 'fr-menu');
+  menu.hidden = true;
+  menu.setAttribute('role', 'menu');
+  const item = (label, danger, fn) => {
+    const b = make('button', 'fr-item' + (danger ? ' danger' : ''), label);
+    b.type = 'button';
+    b.setAttribute('role', 'menuitem');
+    b.addEventListener('click', () => { closeFriendMenus(); fn(); });
+    return b;
+  };
+  menu.append(
+    item('Invite to a game', false, () => {
       const g = runningGame();
       if (!g) return openProfile(f, true); // not playing anything: pick a game first
       inviteFriend(f, g.name);
     }),
-    miniBtn('Profile', () => openProfile(f)),
-    miniBtn('Block', async () => {
+    item('Block', true, async () => {
       if (!confirm(`Block ${f.username}?\n\nThey are removed from your friends and can't find or add you.`)) return;
       const r = await window.launcher.friendsBlock(f.id);
       if (!r.ok) return showToast(r.error);
       loadFriends();
     }),
-    miniBtn('Remove', async () => {
+    item('Remove friend', true, async () => {
       if (!confirm(`Remove ${f.username} from your friends?`)) return;
       const r = await window.launcher.friendsRemove(f.id);
       if (!r.ok) return showToast(r.error);
       loadFriends();
     })
   );
+  more.addEventListener('click', () => {
+    const opening = menu.hidden;
+    closeFriendMenus(menu);
+    menu.hidden = !opening;
+    more.setAttribute('aria-expanded', String(opening));
+    if (opening) menu.querySelector('.fr-item').focus();
+  });
+  menu.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    e.preventDefault();
+    const items = [...menu.querySelectorAll('.fr-item')];
+    const i = items.indexOf(document.activeElement);
+    items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length].focus();
+  });
+  wrap.append(more, menu);
+  acts.append(msgBtn, profBtn, wrap);
   row.append(av, info, acts);
   return row;
 }
@@ -4381,7 +4502,7 @@ async function inviteFriend(f, gameName) {
 
 function reqRow(r, text, acts) {
   const row = make('div', 'friend');
-  const av = make('div', 'friend-av');
+  const av = make('div', 'friend-av fr-av plain');
   paintFriendAv(av, r.username || r.from || '?');
   const info = make('div', 'friend-info');
   info.append(make('div', 'friend-name', r.username || r.from), make('div', 'friend-status', text));
@@ -4391,23 +4512,307 @@ function reqRow(r, text, acts) {
   return row;
 }
 
+function paintMeAv() {
+  const d = friendsData;
+  if (!d || !d.me) return;
+  const el = document.getElementById('meAv');
+  paintFriendAv(el, d.me.username, d.me.avatar_color, d.me.avatar);
+  if (!safeAvatarUrl(d.me.avatar) && profileAvatar.file) { // not uploaded yet: show the local picture
+    el.classList.add('has-img');
+    el.textContent = '';
+    el.style.backgroundImage = `url("${coverUrl(profileAvatar.file)}")`;
+  }
+  el.title = 'Change your picture';
+}
+document.getElementById('meAv').addEventListener('click', () => openCardEditor());
+document.getElementById('editCard').addEventListener('click', () => openCardEditor());
+
+// ---------- Profile cards ----------
+const BANNERS = ['dusk', 'ember', 'ocean', 'forest', 'rose', 'mono', 'aurora', 'sunset', 'dev'];
+let amDev = false; // set by the server; only the project owner can flag an account
+const ACCENTS = ['#7aa2ff', '#ff7ad9', '#ffb347', '#5fd38d', '#ff6b6b', '#b48cff', '#4dd0e1', '#f1c453'];
+const pickBanner = (b, dev = false) => (BANNERS.includes(b) && (b !== 'dev' || dev) ? b : 'dusk');
+const pickAccent = (c) => (typeof c === 'string' && /^#[0-9a-fA-F]{6}$/.test(c) ? c : ACCENTS[0]);
+const achById = (id) => allAchievements().find((a) => a.id === id);
+
+// Builds the card shown in the editor and on a friend's profile. Everything is set as text.
+function buildCard(box, who, card) {
+  const c = card || {};
+  const dev = who.dev === true;
+  box.className = 'pcard banner-' + pickBanner(c.banner, dev) + (dev ? ' is-dev' : '');
+  box.style.setProperty('--pc', pickAccent(c.accent));
+  box.replaceChildren();
+  const top = make('div', 'pc-top');
+  const av = make('div', 'friend-av big pc-av');
+  paintFriendAv(av, who.username, who.color, who.avatar);
+  if (who.localAvatar) { av.classList.add('has-img'); av.textContent = ''; av.style.backgroundImage = `url("${coverUrl(who.localAvatar)}")`; }
+  const id = make('div', 'pc-id');
+  const nameRow = make('div', 'pc-name', who.username || 'You');
+  if (dev) nameRow.appendChild(make('span', 'pc-dev', 'Developer'));
+  id.append(nameRow);
+  if (c.bio) id.append(make('div', 'pc-bio', String(c.bio).slice(0, 140)));
+  top.append(av, id);
+  box.appendChild(top);
+  const show = (Array.isArray(c.showcase) ? c.showcase : []).filter((x) => typeof x === 'string' && x).slice(0, 3).map(niceName);
+  if (show.length) {
+    const row = make('div', 'pc-show');
+    for (const n of show) row.appendChild(make('span', 'pc-game', n.slice(0, 60)));
+    box.append(make('div', 'pc-h', 'Showcase'), row);
+  }
+  const badges = (Array.isArray(c.badges) ? c.badges : []).map(achById).filter(Boolean).slice(0, 3);
+  if (badges.length || dev) {
+    const row = make('div', 'pc-badges');
+    if (dev) { const d = make('span', 'pc-badge dev', 'Made Zruxr'); d.title = 'This person built Zruxr'; row.appendChild(d); }
+    for (const a of badges) { const b = make('span', `pc-badge ${a.tier}`, a.name); b.title = a.desc; row.appendChild(b); }
+    box.append(make('div', 'pc-h', 'Badges'), row);
+  }
+}
+
+const cardDialog = document.getElementById('cardDialog');
+let cardDraft = null;
+function cardWho() {
+  const me = (friendsData && friendsData.me) || {};
+  // The preview uses the picture on this PC, which is what will be sent when you save.
+  return { username: me.username || 'You', color: me.avatar_color, avatar: null, localAvatar: profileAvatar.file || null, dev: amDev };
+}
+function paintCardEditor() {
+  buildCard(document.getElementById('cardPreview'), cardWho(), cardDraft);
+  document.getElementById('cardCount').textContent = `${(cardDraft.bio || '').length} / 140`;
+  document.querySelectorAll('#cardBanners .swatch').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === cardDraft.banner)));
+  document.querySelectorAll('#cardAccents .swatch').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === cardDraft.accent)));
+  document.querySelectorAll('#cardBadges .badge-opt').forEach((b) => {
+    const on = cardDraft.badges.includes(b.dataset.id);
+    b.setAttribute('aria-pressed', String(on));
+    b.disabled = !on && cardDraft.badges.length >= 3;
+  });
+}
+async function openCardEditor() {
+  if (!friendsData || !friendsData.me) return showToast('Sign in to Friends first.', 'info');
+  try { amDev = (await window.launcher.profileIsDev()) === true; } catch { amDev = false; }
+  const saved = settings.profile || {};
+  cardDraft = { bio: saved.bio || '', banner: pickBanner(saved.banner, amDev), accent: pickAccent(saved.accent), showcase: [...(saved.showcase || []).map(niceName)].slice(0, 3), badges: [...(saved.badges || [])].filter((id) => achById(id) && achById(id).done).slice(0, 3) };
+  document.getElementById('cardBio').value = cardDraft.bio;
+  const bn = document.getElementById('cardBanners'); bn.replaceChildren();
+  for (const b of BANNERS.filter((x) => x !== 'dev' || amDev)) { const s = make('button', 'swatch banner-' + b); s.type = 'button'; s.dataset.v = b; s.setAttribute('aria-label', b); s.addEventListener('click', () => { cardDraft.banner = b; paintCardEditor(); }); bn.appendChild(s); }
+  const ac = document.getElementById('cardAccents'); ac.replaceChildren();
+  for (const c of ACCENTS) { const s = make('button', 'swatch round'); s.type = 'button'; s.dataset.v = c; s.style.setProperty('background', c); s.setAttribute('aria-label', c); s.addEventListener('click', () => { cardDraft.accent = c; paintCardEditor(); }); ac.appendChild(s); }
+  const sh = document.getElementById('cardShow'); sh.replaceChildren();
+  const names = [...games].sort((a, b) => (b.playTimeSeconds || 0) - (a.playTimeSeconds || 0)).map((g) => g.name);
+  for (let i = 0; i < 3; i++) {
+    const sel = make('select'); sel.setAttribute('aria-label', `Showcase game ${i + 1}`);
+    const none = make('option', '', 'None'); none.value = ''; sel.appendChild(none);
+    for (const n of names) { const o = make('option', '', n); o.value = n; sel.appendChild(o); }
+    sel.value = cardDraft.showcase[i] && names.includes(cardDraft.showcase[i]) ? cardDraft.showcase[i] : '';
+    sel.addEventListener('change', () => { cardDraft.showcase = [...sh.querySelectorAll('select')].map((s) => s.value).filter(Boolean); paintCardEditor(); });
+    sh.appendChild(sel);
+  }
+  cardDraft.showcase = [...sh.querySelectorAll('select')].map((s) => s.value).filter(Boolean);
+  const bd = document.getElementById('cardBadges'); bd.replaceChildren();
+  const earned = allAchievements().filter((a) => a.done);
+  if (!earned.length) bd.appendChild(make('p', 'card-none', 'Nothing unlocked yet. Play some games and your achievements show up here.'));
+  for (const a of earned) {
+    const b = make('button', `badge-opt ${a.tier}`, a.name); b.type = 'button'; b.dataset.id = a.id; b.title = a.desc;
+    b.addEventListener('click', () => { const i = cardDraft.badges.indexOf(a.id); if (i >= 0) cardDraft.badges.splice(i, 1); else if (cardDraft.badges.length < 3) cardDraft.badges.push(a.id); paintCardEditor(); });
+    bd.appendChild(b);
+  }
+  document.getElementById('cardMsg').hidden = true;
+  paintCardEditor();
+  if (!cardDialog.open) cardDialog.showModal();
+}
+document.getElementById('cardBio').addEventListener('input', (e) => { cardDraft.bio = e.target.value.slice(0, 140); paintCardEditor(); });
+document.getElementById('cardClose').addEventListener('click', () => cardDialog.close());
+document.getElementById('cardPic').addEventListener('click', async () => { await changeAvatar(); paintCardEditor(); });
+document.getElementById('cardPicRemove').addEventListener('click', async () => {
+  const res = await window.launcher.removeAvatar();
+  if (res && res.ok) { profileAvatar.file = null; paintAvatar(); paintMeAv(); }
+  paintCardEditor();
+});
+document.getElementById('cardSave').addEventListener('click', async (e) => {
+  const btn = e.currentTarget, msg = document.getElementById('cardMsg');
+  btn.disabled = true;
+  try {
+    const r = await window.launcher.saveProfileCard(cardDraft);
+    settings = await window.launcher.getSettings();
+    if (r && r.ok) { showToast('Profile saved.', 'info'); cardDialog.close(); }
+    else if (r && r.code === 'not_set_up') { msg.textContent = 'Saved on this PC. Friends will see it once docs/friends-setup-all.sql has been run on the server.'; msg.className = 'src-msg info'; msg.hidden = false; }
+    else { msg.textContent = 'Saved on this PC, but it could not be sent to your friends right now. It will be sent later.'; msg.className = 'src-msg info'; msg.hidden = false; }
+  } catch { msg.textContent = 'Could not save your profile.'; msg.className = 'src-msg'; msg.hidden = false; }
+  finally { btn.disabled = false; }
+});
+
+const unreadTotal = (d) => ((d && d.friends) || []).reduce((n, f) => n + (Number(f.unread) || 0), 0);
+
+// ----- Friends sections: Friends / Messages / Activity / Requests / Privacy -----
+const FR_TABS = ['friends', 'messages', 'activity', 'requests', 'privacy'];
+let frTab = 'friends';
+try { const t = localStorage.getItem('zr-fr-tab'); if (FR_TABS.includes(t)) frTab = t; } catch { /* storage can be blocked: start on Friends */ }
+let friendFilter = '';
+let inbox = { state: 'idle', rows: [] }; // idle | ok | off | error
+
+const frPanel = (n) => document.getElementById('frPanel' + n[0].toUpperCase() + n.slice(1));
+function setFrTab(name, focus = false) {
+  if (!FR_TABS.includes(name)) name = 'friends';
+  frTab = name;
+  try { localStorage.setItem('zr-fr-tab', name); } catch { /* not important */ }
+  for (const b of document.querySelectorAll('#frTabs [role="tab"]')) {
+    const on = b.dataset.fr === name;
+    b.setAttribute('aria-selected', String(on));
+    b.tabIndex = on ? 0 : -1;
+    if (on && focus) b.focus();
+  }
+  for (const n of FR_TABS) frPanel(n).hidden = n !== name;
+  closeFriendMenus();
+  if (name === 'messages') { renderInbox(); loadInbox(); }
+}
+document.getElementById('frTabs').addEventListener('click', (e) => {
+  const b = e.target.closest('[role="tab"]');
+  if (b) setFrTab(b.dataset.fr);
+});
+document.getElementById('frTabs').addEventListener('keydown', (e) => {
+  const i = FR_TABS.indexOf(frTab);
+  const to = { ArrowRight: (i + 1) % FR_TABS.length, ArrowLeft: (i + FR_TABS.length - 1) % FR_TABS.length, Home: 0, End: FR_TABS.length - 1 }[e.key];
+  if (to === undefined) return;
+  e.preventDefault();
+  setFrTab(FR_TABS[to], true);
+});
+document.getElementById('friendSearch').addEventListener('input', (e) => { friendFilter = e.target.value; renderFriendList(); });
+
+function frBadge(id, n) {
+  const el = document.getElementById(id);
+  el.textContent = n > 99 ? '99+' : String(n);
+  el.hidden = !(n > 0);
+}
+
+function frGroup(label) { return make('div', 'fr-group', label); }
+
+function renderFriendList() {
+  const d = friendsData;
+  if (!d) return;
+  const all = d.friends || [];
+  const q = friendFilter.trim().toLowerCase();
+  const shown = q ? all.filter((f) => f.username.toLowerCase().includes(q) || String(f.playing || f.last_game || '').toLowerCase().includes(q)) : all;
+  friendsEl.empty.hidden = all.length > 0;
+  document.getElementById('friendsNoMatch').hidden = !(all.length && !shown.length);
+  friendsEl.head.textContent = all.length ? (q ? `${shown.length} of ${all.length} friends` : `Friends · ${all.length}`) : 'Friends';
+  // Playing now first; everyone else by what they played last, then name.
+  const playing = shown.filter((f) => f.playing);
+  const rest = shown.filter((f) => !f.playing).sort((a, b) => (Date.parse(b.last_played) || 0) - (Date.parse(a.last_played) || 0) || a.username.localeCompare(b.username));
+  const nodes = [];
+  if (playing.length) { nodes.push(frGroup(`Playing now · ${playing.length}`)); nodes.push(...playing.map(friendRow)); }
+  if (rest.length) { if (playing.length) nodes.push(frGroup(`Everyone else · ${rest.length}`)); nodes.push(...rest.map(friendRow)); }
+  friendsEl.list.replaceChildren(...nodes);
+}
+
+// Messages: the last message with each friend. Needs friends-setup-all.sql (setup 8); without it we fall back to unread chats only.
+async function loadInbox() {
+  if (!friendsData) return;
+  const r = await window.launcher.friendsInbox();
+  if (r.ok && Array.isArray(r.data)) inbox = { state: 'ok', rows: r.data };
+  else if (r.code === 'not_set_up') inbox = { state: 'off', rows: [] };
+  else inbox = { state: 'error', rows: [], error: r.error };
+  if (frTab === 'messages') renderInbox();
+}
+function inboxRow(f, r) {
+  const row = make('button', 'friend fr-inbox-row' + (r.unread > 0 ? ' unread' : ''));
+  row.type = 'button';
+  const av = make('div', 'friend-av fr-av');
+  paintFriendAv(av, f.username, f.avatar_color, f.avatar);
+  const pres = friendPresence(f);
+  if (pres) av.classList.add(pres);
+  const info = make('div', 'friend-info');
+  info.append(make('div', 'friend-name', f.username));
+  const preview = r.body ? (r.mine ? 'You: ' : '') + String(r.body) : r.unread > 0 ? `${r.unread} new message${r.unread === 1 ? '' : 's'}` : 'No messages yet. Say hi.';
+  info.append(make('div', 'friend-status fr-preview', preview));
+  const meta = make('div', 'fr-meta');
+  if (r.at) meta.append(make('time', 'fr-time', ago(r.at)));
+  if (r.unread > 0) meta.append(make('span', 'fr-count', String(Math.min(99, r.unread))));
+  row.append(av, info, meta);
+  row.addEventListener('click', () => openChat(f));
+  return row;
+}
+function renderInbox() {
+  const d = friendsData;
+  const list = document.getElementById('inboxList'), empty = document.getElementById('inboxEmpty');
+  if (!d) return;
+  let rows = [];
+  if (inbox.state === 'ok') {
+    rows = inbox.rows.map((r) => ({ f: friendById(r.id), r: { body: r.body, at: r.at, mine: r.mine === true, unread: Number(r.unread) || 0 } })).filter((x) => x.f);
+  } else {
+    rows = d.friends.filter((f) => (Number(f.unread) || 0) > 0).map((f) => ({ f, r: { body: '', at: null, mine: false, unread: Number(f.unread) } }));
+  }
+  list.replaceChildren(...rows.map((x) => inboxRow(x.f, x.r)));
+  let text = '';
+  if (!d.friends.length) text = 'Add a friend first, then you can message them here.';
+  else if (inbox.state === 'off') text = rows.length ? 'Only chats with new messages show until the server is upgraded: run friends-setup-all.sql in Supabase.' : 'No new messages. To see all your chats here, run friends-setup-all.sql in Supabase.';
+  else if (inbox.state === 'error') text = rows.length ? '' : (inbox.error || "Couldn't load your messages.");
+  else if (inbox.state === 'idle') text = rows.length ? '' : 'Loading...';
+  else if (!rows.length) text = 'No conversations yet. Open a friend and press Message.';
+  empty.textContent = text;
+  empty.hidden = !text;
+}
+
+// Activity: who is playing and what people played lately, taken from the list we already have.
+function renderActivity() {
+  const d = friendsData;
+  const list = document.getElementById('activityList'), empty = document.getElementById('activityEmpty');
+  if (!d) return;
+  const now = d.friends.filter((f) => f.playing);
+  const recent = d.friends
+    .filter((f) => !f.playing && f.last_game && f.last_played && Date.now() - Date.parse(f.last_played) < 14 * 86400000)
+    .sort((a, b) => Date.parse(b.last_played) - Date.parse(a.last_played));
+  const mk = (f, verb, game, sub) => {
+    const row = make('div', 'friend fr-act');
+    const av = make('div', 'friend-av fr-av');
+    paintFriendAv(av, f.username, f.avatar_color, f.avatar);
+    const pres = friendPresence(f);
+    if (pres) av.classList.add(pres);
+    av.title = 'View profile';
+    av.addEventListener('click', () => openProfile(f));
+    const info = make('div', 'friend-info');
+    const line = make('div', 'fr-act-line');
+    const nameBtn = make('button', 'friend-name link-name', f.username);
+    nameBtn.type = 'button';
+    nameBtn.addEventListener('click', () => openProfile(f));
+    line.append(nameBtn, make('span', 'fr-act-verb', ` ${verb} `), make('b', 'fr-act-game', game));
+    const subEl = make('div', 'friend-status', sub);
+    const own = ownsGame(game);
+    if (own) subEl.append(make('span', 'fr-own', 'You have it'));
+    info.append(line, subEl);
+    const acts = make('div', 'row-actions');
+    acts.append(miniBtn('Message', () => openChat(f)));
+    row.append(av, info, acts);
+    return row;
+  };
+  const nodes = [];
+  if (now.length) { nodes.push(frGroup(`Playing now · ${now.length}`)); nodes.push(...now.map((f) => mk(f, 'is playing', f.playing, f.total_seconds ? friendHours(f.total_seconds) : 'Playing right now'))); }
+  if (recent.length) {
+    nodes.push(frGroup('Recently played'));
+    nodes.push(...recent.map((f) => mk(f, 'played', f.last_game, `${ago(f.last_played)}${f.total_seconds ? ' · ' + friendHours(f.total_seconds) : ''}`)));
+  }
+  list.replaceChildren(...nodes);
+  empty.hidden = nodes.length > 0;
+}
+
 function renderFriends() {
   const d = friendsData;
   const inc = d.incoming || [], outg = d.outgoing || [], inv = d.invites || [], blk = d.blocked || [];
   friendsEl.sub.textContent = `Signed in as ${d.me.username}`;
   const playing = d.friends.filter((f) => f.playing).length;
-  friendsEl.head.textContent = d.friends.length ? `Friends · ${d.friends.length}${playing ? ` · ${playing} playing now` : ''}` : 'Friends';
-  friendsEl.empty.hidden = d.friends.length > 0;
-  // Playing now first, then the rest by name (the server already sorts by name).
-  const sorted = [...d.friends].sort((a, b) => (b.playing ? 1 : 0) - (a.playing ? 1 : 0));
-  friendsEl.list.replaceChildren(...sorted.map(friendRow));
 
-  // me card: colour + status
+  // hero: picture, name, counts, status, colour
   const st = d.me.status || 'online';
-  paintFriendAv(document.getElementById('meAv'), d.me.username, d.me.avatar_color);
+  paintMeAv();
   document.getElementById('meName').textContent = d.me.username;
+  const chips = [make('span', 'fr-chip', `${d.friends.length} friend${d.friends.length === 1 ? '' : 's'}`)];
+  if (playing) chips.push(make('span', 'fr-chip live', `${playing} playing now`));
+  const unread = unreadTotal(d);
+  if (unread) chips.push(make('span', 'fr-chip hot', `${unread} new message${unread === 1 ? '' : 's'}`));
+  document.getElementById('frChips').replaceChildren(...chips);
   document.querySelectorAll('#statusSeg button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.status === st)));
   document.querySelectorAll('#colorRow .color-dot').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.color === d.me.avatar_color)));
+
+  renderFriendList();
+  renderActivity();
 
   // invites
   const invEl = document.getElementById('friendInvites');
@@ -4453,12 +4858,20 @@ function renderFriends() {
       ]));
     }
   }
+  document.getElementById('reqEmpty').hidden = !!(inc.length || outg.length || inv.length || blk.length);
 
-  setFriendsBadge(inc.length + inv.length);
+  // tab badges + the badge on the side menu
+  frBadge('frnFriends', d.friends.length);
+  frBadge('frnMessages', unread);
+  frBadge('frnActivity', playing);
+  frBadge('frnRequests', inc.length + inv.length);
+  setFriendsBadge(inc.length + inv.length + unread);
   document.getElementById('optShowActivity').checked = d.me.show_activity !== false;
   document.getElementById('optAllowReq').checked = d.me.allow_requests !== false;
   document.getElementById('optNotify').checked = settings.notifyFriends !== false;
+  document.getElementById('optPreview').checked = settings.notifyPreview !== false;
   renderFriendsPlaying();
+  setFrTab(frTab); // shows the right panel; on Messages this also refreshes the list
 }
 
 // ----- status + colour -----
@@ -4474,12 +4887,13 @@ for (const c of AVATAR_COLORS) {
 }
 async function saveMe(patch) {
   const r = await window.launcher.friendsStatus(patch);
-  if (!r.ok) showToast(r.code === 'not_set_up' ? 'Run docs/friends-setup-2.sql on the server first.' : r.error);
+  if (!r.ok) showToast(r.code === 'not_set_up' ? 'Run docs/friends-setup-all.sql on the server first.' : r.error);
   loadFriends();
 }
 document.getElementById('statusSeg').addEventListener('click', (e) => { const b = e.target.closest('button[data-status]'); if (b) saveMe({ status: b.dataset.status }); });
 colorRow.addEventListener('click', (e) => { const b = e.target.closest('.color-dot'); if (b) saveMe({ color: b.dataset.color }); });
 document.getElementById('optNotify').addEventListener('change', (e) => saveSettings({ notifyFriends: e.target.checked }));
+document.getElementById('optPreview').addEventListener('change', (e) => saveSettings({ notifyPreview: e.target.checked }));
 
 // ----- "Friends are playing" row on the Library page -----
 function renderFriendsPlaying() {
@@ -4491,7 +4905,7 @@ function renderFriendsPlaying() {
     const chip = make('button', 'fp-chip');
     chip.type = 'button';
     const av = make('div', 'friend-av');
-    paintFriendAv(av, f.username, f.avatar_color);
+    paintFriendAv(av, f.username, f.avatar_color, f.avatar);
     const t = make('div');
     const own = ownsGame(f.playing);
     t.append(make('b', '', f.username));
@@ -4504,6 +4918,159 @@ function renderFriendsPlaying() {
   }));
 }
 
+
+// ----- chat -----
+const chatDialog = document.getElementById('chatDialog');
+const chatList = document.getElementById('chatList');
+const chatInput = document.getElementById('chatInput');
+const chatCount = document.getElementById('chatCount');
+const chatJump = document.getElementById('chatJump');
+let chatFriend = null, chatTimer = null, chatSig = '';
+let chatPending = [];       // messages you sent that the server hasn't confirmed yet (or that failed)
+let chatNewIds = null;      // ids that were unread when the chat was opened, for the "New messages" line
+let chatMsgs = [];
+const timeOf = (iso) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+const dayLabel = (iso) => {
+  const d = new Date(iso), t = new Date();
+  const same = (a, b) => a.toDateString() === b.toDateString();
+  const y = new Date(t); y.setDate(t.getDate() - 1);
+  if (same(d, t)) return 'Today';
+  if (same(d, y)) return 'Yesterday';
+  return d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
+};
+
+function drawChat(msgs) {
+  chatMsgs = msgs;
+  if (chatNewIds === null) chatNewIds = new Set(msgs.filter((m) => m.new === true).map((m) => m.id));
+  const sig = msgs.map((m) => m.id + (m.read ? 'r' : '')).join(',') + '|' + chatPending.map((p) => p.key + p.state).join(',');
+  if (sig === chatSig) return;
+  const first = chatSig === '';
+  const nearBottom = chatList.scrollHeight - chatList.scrollTop - chatList.clientHeight < 80;
+  const hadCount = chatList.querySelectorAll('.chat-msg').length;
+  chatSig = sig;
+  const nodes = [];
+  let day = '', dividerDone = false;
+  let lastMine = -1;
+  msgs.forEach((m, i) => { if (m.mine) lastMine = i; });
+  msgs.forEach((m, i) => {
+    const dl = dayLabel(m.at);
+    const dk = new Date(m.at).toDateString();
+    if (dk !== day) { day = dk; nodes.push(make('div', 'chat-day', dl)); }
+    if (!dividerDone && chatNewIds.has(m.id)) { dividerDone = true; nodes.push(make('div', 'chat-new', 'New messages')); }
+    const b = make('div', 'chat-msg ' + (m.mine ? 'mine' : 'theirs'));
+    const t = make('time', 'chat-time', timeOf(m.at));
+    t.title = new Date(m.at).toLocaleString();
+    b.append(make('span', 'chat-body', String(m.body)), t);
+    nodes.push(b);
+    // "Seen" only under your latest message, like a normal chat. Older servers don't send `read`, so say nothing then.
+    if (m.mine && i === lastMine && m.read !== undefined) {
+      nodes.push(make('div', 'chat-state' + (m.read ? ' seen' : ''), m.read ? `Seen ${timeOf(m.read)}` : 'Sent'));
+    }
+  });
+  for (const pm of chatPending) {
+    const b = make('div', 'chat-msg mine pending' + (pm.state === 'failed' ? ' failed' : ''));
+    b.append(make('span', 'chat-body', pm.body));
+    nodes.push(b);
+    if (pm.state === 'failed') {
+      const row = make('div', 'chat-state fail', 'Not sent. ');
+      const retry = make('button', 'chat-retry', 'Try again');
+      retry.type = 'button';
+      retry.addEventListener('click', () => sendChat(pm.body, pm));
+      const drop = make('button', 'chat-retry', 'Delete');
+      drop.type = 'button';
+      drop.addEventListener('click', () => { chatPending = chatPending.filter((x) => x !== pm); chatSig = ''; drawChat(chatMsgs); });
+      row.append(retry, document.createTextNode(' · '), drop);
+      nodes.push(row);
+    } else nodes.push(make('div', 'chat-state', 'Sending...'));
+  }
+  if (!nodes.length) nodes.push(make('p', 'chat-empty', `Say hi to ${chatFriend ? chatFriend.username : 'them'}.`));
+  chatList.replaceChildren(...nodes);
+  const grew = chatList.querySelectorAll('.chat-msg').length > hadCount;
+  if (first || nearBottom || chatPending.length) { chatList.scrollTop = chatList.scrollHeight; chatJump.hidden = true; }
+  else if (grew) chatJump.hidden = false; // you are reading older messages and a new one came in
+}
+
+async function loadChat() {
+  const f = chatFriend;
+  if (!f || !chatDialog.open) return;
+  const r = await window.launcher.friendsMessages(f.id);
+  if (chatFriend !== f || !chatDialog.open) return;
+  const hint = document.getElementById('chatHint');
+  if (!r.ok) {
+    hint.hidden = false;
+    hint.textContent = r.code === 'not_set_up' ? 'Messages need the server upgrade: run docs/friends-setup-all.sql in Supabase.' : (r.error || "Couldn't load messages.");
+    return;
+  }
+  hint.hidden = true;
+  drawChat(Array.isArray(r.data) ? r.data : []);
+  if (f.unread) { f.unread = 0; if (friendsData) { renderFriends(); } }
+}
+
+function openChat(f) {
+  chatFriend = f;
+  chatSig = '';
+  chatPending = [];
+  chatNewIds = null;
+  chatMsgs = [];
+  chatJump.hidden = true;
+  chatList.replaceChildren();
+  paintFriendAv(document.getElementById('chatAv'), f.username, f.avatar_color, f.avatar);
+  document.getElementById('chatName').textContent = f.username;
+  document.getElementById('chatSub').textContent = f.playing ? `Playing ${f.playing}` : f.status === 'busy' ? 'Busy' : f.status === 'offline' ? 'Offline' : 'Online';
+  document.getElementById('chatHint').hidden = true;
+  chatInput.value = '';
+  chatCount.hidden = true;
+  if (!chatDialog.open) chatDialog.showModal();
+  chatInput.focus();
+  loadChat();
+  clearInterval(chatTimer);
+  chatTimer = setInterval(() => { if (!document.hidden) loadChat(); }, 4000);
+}
+chatDialog.addEventListener('close', () => {
+  clearInterval(chatTimer); chatTimer = null; chatFriend = null;
+  if (tab === 'friends' && frTab === 'messages') loadInbox(); // your own last message shows up in the list
+});
+document.getElementById('chatClose').addEventListener('click', () => chatDialog.close());
+async function sendChat(text, again) {
+  const f = chatFriend;
+  if (!text || !f) return;
+  let pm = again;
+  if (pm) pm.state = 'sending';
+  else { pm = { key: Math.random().toString(36).slice(2), body: text, state: 'sending' }; chatPending.push(pm); }
+  chatSig = ''; drawChat(chatMsgs);
+  let r;
+  try { r = await window.launcher.friendsSend(f.id, text); } catch { r = { ok: false, error: "Couldn't reach the server." }; }
+  if (chatFriend !== f) return;
+  if (r.ok && r.data === 'sent') {
+    chatPending = chatPending.filter((x) => x !== pm);
+    chatSig = ''; await loadChat(); chatList.scrollTop = chatList.scrollHeight;
+    return;
+  }
+  const why = !r.ok ? (r.code === 'not_set_up' ? 'Run docs/friends-setup-all.sql on the server to send messages.' : r.error)
+    : { rate_limited: 'Slow down a little. Try again in a minute.', not_friends: "You're not friends with them any more.", empty: 'Write something first.' }[r.data] || "Couldn't send that.";
+  if (r.ok && (r.data === 'not_friends' || r.data === 'empty')) chatPending = chatPending.filter((x) => x !== pm); // retrying can't fix these
+  else pm.state = 'failed';
+  chatSig = ''; drawChat(chatMsgs);
+  showToast(why, 'error');
+}
+document.getElementById('chatForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const text = chatInput.value.trim();
+  if (!text || !chatFriend) return;
+  chatInput.value = '';
+  chatCount.hidden = true;
+  chatInput.focus();
+  sendChat(text);
+});
+chatInput.addEventListener('input', () => {
+  const left = 500 - chatInput.value.length;
+  chatCount.hidden = left > 80;
+  chatCount.textContent = String(left);
+  chatCount.classList.toggle('low', left <= 20);
+});
+chatJump.addEventListener('click', () => { chatList.scrollTop = chatList.scrollHeight; chatJump.hidden = true; });
+chatList.addEventListener('scroll', () => { if (chatList.scrollHeight - chatList.scrollTop - chatList.clientHeight < 40) chatJump.hidden = true; }, { passive: true });
+
 // ----- profile card + compare games -----
 const profileDialog = document.getElementById('profileDialog');
 document.getElementById('profileClose').addEventListener('click', () => profileDialog.close());
@@ -4512,7 +5079,9 @@ const hrs = (s) => (s >= 3600 ? `${(s / 3600).toFixed(s >= 36000 ? 0 : 1)} h` : 
 
 async function openProfile(f, focusInvite = false) {
   profileFriend = f;
-  paintFriendAv(document.getElementById('profAv'), f.username, f.avatar_color);
+  document.getElementById('profCard').hidden = true;
+  document.querySelector('#profileDialog .prof-head').hidden = false;
+  paintFriendAv(document.getElementById('profAv'), f.username, f.avatar_color, f.avatar);
   document.getElementById('profName').textContent = f.username;
   document.getElementById('profSub').textContent = '';
   document.getElementById('profBody').hidden = true;
@@ -4528,15 +5097,20 @@ async function openProfile(f, focusInvite = false) {
   const r = await window.launcher.friendsProfile(f.id);
   if (!profileDialog.open || profileFriend !== f) return;
   if (!r.ok || !r.data) {
-    document.getElementById('profSub').textContent = r.code === 'not_set_up' ? 'Run docs/friends-setup-2.sql on the server to see profiles.' : (r.error || "Couldn't load this profile.");
+    document.getElementById('profSub').textContent = r.code === 'not_set_up' ? 'Run docs/friends-setup-all.sql on the server to see profiles.' : (r.error || "Couldn't load this profile.");
     return;
   }
   const p = r.data;
-  paintFriendAv(document.getElementById('profAv'), p.username, p.avatar_color);
+  paintFriendAv(document.getElementById('profAv'), p.username, p.avatar_color, p.avatar || f.avatar);
+  const cardBox = document.getElementById('profCard');
+  const theirCard = p.card && typeof p.card === 'object' ? p.card : (p.dev === true ? {} : null);
+  cardBox.hidden = !theirCard && p.dev !== true;
+  if (theirCard) buildCard(cardBox, { username: p.username, color: p.avatar_color, avatar: p.avatar || f.avatar, dev: p.dev === true }, theirCard);
+  document.querySelector('#profileDialog .prof-head').hidden = !!theirCard; // the card already shows the name and picture
   document.getElementById('profSub').textContent = `Friends since ${new Date(p.since).toLocaleDateString()}${p.total_seconds ? ' · ' + hrs(p.total_seconds) + ' played in total' : ''}`;
   if (!p.shared) { document.getElementById('profHidden').hidden = false; return; }
   document.getElementById('profBody').hidden = false;
-  const theirs = (p.library || []).filter((x) => x && x.n);
+  const theirs = (p.library || []).filter((x) => x && x.n).map((x) => ({ ...x, n: niceName(x.n) }));
   const top = [...theirs].sort((a, b) => b.s - a.s).filter((x) => x.s > 0).slice(0, 3);
   const topEl = document.getElementById('profTop');
   topEl.replaceChildren(...(top.length ? top.map((x) => { const li = make('li'); li.append(make('span', '', x.n), make('span', '', hrs(x.s))); return li; }) : [make('li', '', 'Nothing played yet')]));
@@ -4605,19 +5179,190 @@ document.getElementById('diagGame').addEventListener('change', () => document.ge
 document.getElementById('libCheck').addEventListener('click', () => openDiag(null));
 document.getElementById('launchHelpCheck').addEventListener('click', () => { launchHelp.hidden = true; openDiag(launchHelpId); });
 
+
+// ---------- Friend popups ----------
+// Live cards when a friend comes online or starts a game, one catch-up card for what they played while you
+// were away, and a "really into" card when a friend has put in a lot of time. The catch-up compares against
+// a small snapshot kept in this window's storage (names and total seconds only).
+const PULSE_KEY = 'zr-friend-snap';
+const pulseEl = document.getElementById('pulse');
+let pulsePrev = null; // username -> { s: status, p: playing }
+let pulseDigestDone = false;
+const popsOn = () => settings.friendPopups !== false && !(friendsData && friendsData.me && friendsData.me.status === 'busy');
+
+function readSnap() { try { const v = JSON.parse(localStorage.getItem(PULSE_KEY) || 'null'); return v && typeof v === 'object' ? v : null; } catch { return null; } }
+function writeSnap(d) {
+  try {
+    const f = {};
+    for (const x of (d.friends || []).slice(0, 200)) f[x.username] = { t: Number(x.total_seconds) || 0, g: String(x.last_game || '').slice(0, 80) };
+    localStorage.setItem(PULSE_KEY, JSON.stringify({ at: Date.now(), f }));
+  } catch {}
+}
+const pulseTime = (sec) => { const m = Math.round(sec / 60); return m < 60 ? `${Math.max(m, 1)}m` : `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ''}`; };
+
+function pulseCard(kind, who, build) {
+  while (pulseEl.querySelectorAll('.pulse-card').length >= 3) dropPulse(pulseEl.querySelector('.pulse-card'));
+  const card = make('div', `pulse-card ${kind}`);
+  const av = make('div', 'friend-av');
+  paintFriendAv(av, who.username, who.avatar_color, who.avatar);
+  if (who.dot) av.classList.add(who.dot);
+  const body = make('div', 'pulse-body');
+  build(body, card);
+  const x = make('button', 'pulse-x', '×');
+  x.type = 'button'; x.setAttribute('aria-label', 'Dismiss');
+  x.addEventListener('click', () => dropPulse(card));
+  const bar = make('div', 'pulse-bar');
+  card.append(av, body, x, bar);
+  pulseEl.append(card);
+  if (who.stay) return card;
+  bar.style.setProperty('animation-duration', '7s');
+  let timer = setTimeout(() => dropPulse(card), 7000);
+  card.addEventListener('mouseenter', () => { clearTimeout(timer); bar.style.animationPlayState = 'paused'; });
+  card.addEventListener('mouseleave', () => { bar.style.animationPlayState = 'running'; timer = setTimeout(() => dropPulse(card), 2500); });
+  return card;
+}
+function dropPulse(card) {
+  if (!card || card.classList.contains('out')) return;
+  card.classList.add('out');
+  setTimeout(() => card.remove(), 260);
+}
+const pulseLine = (body, name, text, extra) => {
+  const t = make('div', 'pulse-title');
+  const n = make('b', '', name);
+  t.append(n, document.createTextNode(' ' + text));
+  body.append(t);
+  if (extra) body.append(extra);
+};
+function pulseOwnedChip(game) {
+  const own = game && ownsGame(game);
+  if (!own) return null;
+  const chip = make('div', 'pulse-chip', 'You own this');
+  return chip;
+}
+
+function friendPulse(d) {
+  if (!d || !Array.isArray(d.friends)) return;
+  const list = d.friends;
+  const now = {};
+  for (const f of list) now[f.username] = { s: f.status || 'offline', p: f.playing || '' };
+  const first = pulsePrev === null;
+  const on = settings.friendPopups !== false && !(d.me && d.me.status === 'busy');
+
+  if (first && on && !pulseDigestDone) {
+    pulseDigestDone = true;
+    const snap = readSnap();
+    if (snap && snap.f && Date.now() - (snap.at || 0) > 20 * 60 * 1000) {
+      const rows = list.map((f) => {
+        const old = snap.f[f.username];
+        const delta = old ? (Number(f.total_seconds) || 0) - old.t : 0;
+        return { f, delta };
+      }).filter((x) => x.delta >= 600).sort((a, b) => b.delta - a.delta);
+      if (rows.length) showDigest(rows);
+    }
+  }
+  if (!first && on) {
+    for (const f of list) {
+      const was = pulsePrev[f.username];
+      const status = f.status || 'offline';
+      if (!was) continue;
+      if (f.playing && was.p !== f.playing) {
+        const g = f.playing;
+        pulseCard('play', { ...f, dot: 'on' }, (body) => pulseLine(body, f.username, `started playing ${g}`, pulseOwnedChip(g)));
+      } else if (was.s === 'offline' && status !== 'offline' && !f.playing) {
+        pulseCard('online', { ...f, dot: 'on' }, (body) => pulseLine(body, f.username, 'is online'));
+      }
+    }
+  }
+  pulsePrev = now;
+  writeSnap(d);
+}
+
+function showDigest(rows) {
+  const top = rows[0];
+  const hooked = rows.find((x) => x.delta >= 3 * 3600 && x.f.last_game);
+  const who = { ...top.f, stay: true };
+  pulseCard('digest', who, (body, card) => {
+    const h = make('div', 'pulse-title');
+    h.append(make('b', '', 'While you were away'));
+    body.append(h);
+    const ul = make('div', 'pulse-rows');
+    for (const x of rows.slice(0, 4)) {
+      const r = make('div', 'pulse-row');
+      const mini = make('div', 'friend-av mini');
+      paintFriendAv(mini, x.f.username, x.f.avatar_color, x.f.avatar);
+      const txt = make('div', 'pulse-rowtxt');
+      txt.append(make('b', '', x.f.username), document.createTextNode(` played ${pulseTime(x.delta)}`));
+      r.append(mini, txt);
+      if (x.f.last_game) r.append(make('span', 'pulse-game', x.f.last_game));
+      ul.append(r);
+    }
+    if (rows.length > 4) ul.append(make('div', 'pulse-more', `+${rows.length - 4} more`));
+    body.append(ul);
+    const row = make('div', 'pulse-actions');
+    const open = make('button', 'pulse-btn', 'Open Friends');
+    open.type = 'button';
+    open.addEventListener('click', () => { dropPulse(card); setTab('friends'); });
+    row.append(open);
+    body.append(row);
+  });
+  if (hooked) {
+    setTimeout(() => {
+      if (!popsOn()) return;
+      const g = hooked.f.last_game;
+      pulseCard('love', hooked.f, (body, card) => {
+        pulseLine(body, hooked.f.username, `is really into ${g}`, make('div', 'pulse-sub', `${pulseTime(hooked.delta)} played since you were last here`));
+        const own = ownsGame(g);
+        if (own) {
+          const row = make('div', 'pulse-actions');
+          const b = make('button', 'pulse-btn', 'You have it, jump in');
+          b.type = 'button';
+          b.addEventListener('click', () => { dropPulse(card); setTab('library'); });
+          row.append(b); body.append(row);
+        } else body.append(make('div', 'pulse-chip dim', 'Not in your library yet'));
+      });
+    }, 900);
+  }
+}
+
 // ----- live updates from the main process (polls every minute) -----
 window.launcher.onFriendsUpdate((d) => {
-  friendsData = d;
-  setFriendsBadge(((d.incoming || []).length) + ((d.invites || []).length));
+  friendsData = tidyFriendData(d);
+  friendPulse(d);
+  checkAchievementToasts();
+  setFriendsBadge(((d.incoming || []).length) + ((d.invites || []).length) + unreadTotal(d));
   if (tab === 'friends') renderFriends(); else renderFriendsPlaying();
 });
 window.launcher.onOpenTab((t) => { if (t === 'friends') setTab('friends'); });
+
+// A new message: a card with what they wrote (when the server can say), and a Reply button that opens the chat.
+const friendById = (id) => friendsData && (friendsData.friends || []).find((f) => f.id === id);
+window.launcher.onFriendMessage((m) => {
+  if (!m || !popsOn()) return;
+  if (chatDialog.open && chatFriend && chatFriend.id === m.id) return; // already reading it
+  const f = friendById(m.id) || { username: m.username };
+  pulseCard('msg', { ...f, dot: 'on' }, (body, card) => {
+    pulseLine(body, m.username, m.count > 1 ? `sent ${m.count} messages` : 'sent you a message');
+    if (m.body && settings.notifyPreview !== false) body.append(make('div', 'pulse-quote', m.body));
+    const row = make('div', 'pulse-actions');
+    const b = make('button', 'pulse-btn', 'Reply');
+    b.type = 'button';
+    b.addEventListener('click', () => { dropPulse(card); if (friendById(m.id)) openChat(friendById(m.id)); else setTab('friends'); });
+    row.append(b); body.append(row);
+  });
+});
+window.launcher.onOpenChat((id) => {
+  setTab('friends');
+  const f = friendById(id);
+  if (f) openChat(f);
+});
+
 async function refreshFriendsQuiet() {
   if (!account.email) return;
   const res = await window.launcher.friendsOverview();
   if (res.ok) {
-    friendsData = res.data;
-    setFriendsBadge(((res.data.incoming || []).length) + ((res.data.invites || []).length));
+    friendsData = tidyFriendData(res.data);
+    friendPulse(res.data);
+    setFriendsBadge(((res.data.incoming || []).length) + ((res.data.invites || []).length) + unreadTotal(res.data));
     renderFriendsPlaying();
   }
 }
@@ -4630,7 +5375,7 @@ function openFriendsTab() {
 }
 
 const FRIEND_ADD_TEXT = {
-  sent: ['Request sent.', true],
+  sent: ['Request sent. It stays under Requests until they accept.', true],
   accepted: ['You are now friends!', true],
   already_friends: ['You are already friends.', false],
   already_sent: ['You already sent them a request.', false],

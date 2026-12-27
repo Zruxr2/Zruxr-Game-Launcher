@@ -985,7 +985,8 @@ dialog input:focus { outline: none; border-color: #8a8a8a; }
   font-weight: 800;
   line-height: 1;
 }
-.splash-mark span { display: inline-block; animation: letterIn .85s calc(.7s + var(--n) * 75ms) var(--ease) both; }
+.splash-mark span { display: inline-block; animation: letterIn .85s calc(.7s + var(--n, 0) * 75ms) var(--ease) both; }
+.splash-mark .n0 { --n: 0; } .splash-mark .n1 { --n: 1; } .splash-mark .n2 { --n: 2; } .splash-mark .n3 { --n: 3; } .splash-mark .n4 { --n: 4; }
 @keyframes letterIn {
   from { opacity: 0; transform: translateY(14px); filter: blur(6px); }
   to   { opacity: 1; transform: none; filter: blur(0); }
