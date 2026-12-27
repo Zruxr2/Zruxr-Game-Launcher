@@ -14,13 +14,16 @@ A fast, dark game launcher for Windows. Point it at any `.exe` and Zruxr finds t
 ![Platform](https://img.shields.io/badge/platform-Windows-8d8d8d?style=flat-square&labelColor=0a0a0a)
 ![Electron](https://img.shields.io/badge/built%20with-Electron-8d8d8d?style=flat-square&labelColor=0a0a0a)
 ![License](https://img.shields.io/badge/license-MIT-8d8d8d?style=flat-square&labelColor=0a0a0a)
-[![CI](https://github.com/Zruxr2/Zruxr-Launcher/actions/workflows/ci.yml/badge.svg)](https://github.com/Zruxr2/Zruxr-Launcher/actions/workflows/ci.yml)
 
 <br />
 
-<a href="docs/media/zruxr_promo.mp4"><img src="docs/media/promo-preview.gif" alt="Zruxr trailer: finds your games, tracks every hour, see who's playing" width="720" /></a>
+<br />
 
-<sub>&#9654;&nbsp;<a href="docs/media/zruxr_promo.mp4"><b>Watch the 35-second trailer</b></a> (1080p)</sub>
+<a href="docs/media/zruxr_retro_desktop.mp4"><img src="docs/media/retro-preview.gif" alt="Zruxr retro desktop cut: a figure built from old desktop icons" width="480" /></a>
+
+<sub>&#9654;&nbsp;<a href="docs/media/zruxr_retro_desktop.mp4"><b>Watch the retro desktop cut</b></a> (27 seconds, with sound)</sub>
+
+<!-- Want a video to play right on this page? Edit this file on github.com, drag the .mp4 from docs/media/ into the editor, and GitHub gives you a link line. Paste that line here in place of the picture above. -->
 
 <br />
 
