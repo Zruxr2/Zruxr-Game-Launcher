@@ -85,6 +85,16 @@ function searchTitle(title) {
   return s.replace(/\s+/g, ' ').replace(/^[\s\-:]+|[\s\-:]+$/g, '');
 }
 
+// The name a game gets in the Library: the same clean-up as searchTitle, but only when the name actually carries
+// download-site junk ("Free Download", [v1.2 + DLC] tags, "Repack"). A name you typed yourself is left alone.
+const JUNK_NAME = /free[\s._-]*(pc[\s._-]*)?(game[\s._-]*)?downloads?|downloads?[\s._-]*free|\brepack\b|[\[(][^\])]*(\bv\d|build|repack|multi\d*|dlc|update|crack|fitgirl|dodi|elamigos|goldberg|steam|gog|free)[^\])]*[\])]/i;
+function libraryName(name) {
+  const s = String(name || '');
+  if (!JUNK_NAME.test(s)) return s;
+  const c = searchTitle(s.replace(/free[\s._-]*(pc[\s._-]*)?(game[\s._-]*)?downloads?|downloads?[\s._-]*free/gi, ' '));
+  return c.length >= 2 ? c : s;
+}
+
 function pickUrl(entry, base) {
   for (const key of URL_KEYS) {
     const v = entry[key];
@@ -226,4 +236,4 @@ function parseSource(text, contentType, baseUrl) {
   return null;
 }
 
-module.exports = { searchTitle, parseSource, parseJson, parseHtml, isHttpUrl, resolveUrl, titleFromUrl, sizeText };
+module.exports = { searchTitle, libraryName, parseSource, parseJson, parseHtml, isHttpUrl, resolveUrl, titleFromUrl, sizeText };

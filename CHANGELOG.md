@@ -6,43 +6,123 @@ For versions before 1.2.4, see the [Releases](../../releases) page.
 
 ## [Unreleased]
 
-## [3.3.2] - 2026-12-20
+## [4.0.0] - 2026-12-27
 
 ### Added
 
+- **A new Friends page.** Sections for Friends, Messages, Activity, Requests and Privacy. Your profile sits on top with your picture, counts and status. Friends are grouped as Playing now and Everyone else, with search, bigger pictures, a status dot and a ⋯ menu (Invite, Block, Remove).
+- **Messages list.** Your last chat with each friend, newest first, with a preview, the time and an unread count. Needs the server upgrade in `docs/friends-setup-all.sql`; without it only chats with new messages are listed.
+- **Activity.** Who is playing right now and what your friends played in the last two weeks, with a "You have it" tag for games in your library.
+- The Friends page remembers the section you were on.
+- **One setup file for the server.** `docs/friends-setup-all.sql` replaces the numbered files. It is safe to run again.
+
+### Docs
+
+- **New README.** It now opens with the trailer, lists every feature that exists today (it still mentioned the removed Discover row), and has a Friends setup section, a shortcuts table and a short roadmap. The long "publish an update" guide moved to `docs/RELEASING.md`, and old "What's new" sections live in this changelog only.
+- The trailer and the retro desktop cut are in `docs/media/`, each with a poster and a short preview GIF that the README shows.
+- New pictures of Library, Friends, Messages, profile card, Downloads, game page, Ctrl+K, Stats, Settings and eight themes, all from the 4.0.0 look. The old ones that still showed the Tools tab are gone.
+
+### Security
+
+- Only the launcher's own window may call the app's functions (every IPC handler now checks who is asking).
+- The hero Play button and the download button now put names and labels on the page as plain text, never as HTML.
+- Checked and unchanged: sandbox and context isolation are on, the page policy blocks inline code and outside connections, navigation and new windows are blocked, file paths must come from the file dialogs, download links must be public https addresses, and the server tables are locked behind fixed, signed-in-only functions (checked on a real PostgreSQL 16).
+
+## [3.5.4] - 2026-12-26
+
+### Fixed
+
+- Game names no longer show "Free Download", version tags or "Repack". New games are named cleanly, games already in your library are cleaned once when Zruxr starts, and friends' profiles, Stats and the Friends page show clean titles too. Names you typed yourself are left alone. The Downloads page still shows the original title.
+
+## [3.5.3] - 2026-12-26
+
+### Added
+
+- **"Seen" on messages.** Under your latest message the chat now says Sent, then Seen with the time once your friend has read it. A "New messages" line shows where you left off, days are labelled Today and Yesterday, and a Jump to latest button appears if you're reading older messages when a new one arrives. Needs `docs/friends-setup-7.sql` in Supabase. Without it, chats work as before, just without Seen.
+- **Sending feedback.** Your message appears right away as Sending. If it fails it says Not sent with Try again and Delete, instead of vanishing. A character counter shows when you're near the 500 limit.
+
+### Fixed
+
+- The Windows window buttons (minimise, maximise, close) are now clearly readable on every theme, including a custom one.
+- In a short window (about 700 pixels high or less) the top panel is smaller, so the search row and your first games show without scrolling.
+- A custom theme whose text colour is too close to its background no longer makes the app unreadable. Zruxr shows black or white text instead, and tells you.
+- Friend checks can no longer overlap on a slow connection, which could have sent the same notification twice.
+- Move game now checks again, after you pick the folder, that the game isn't running.
+- The Download button says Download anyway when the drive doesn't have enough space.
+- Game details no longer fail on old saved Steam info that lacks genres.
+- Removed leftover code: the Discover feature, an old hover panel and made-up download counts.
+
+## [3.5.2] - 2026-12-24
+
+### Added
+
+- **Friend popups.** Small cards slide in when a friend comes online or starts a game (with a "You own this" tag if you have it). Nothing to set up on the server. Turn them off in Settings, and they stay quiet while your status is Busy.
+- **While you were away.** When you open Zruxr after a while, one card lists who played and for how long, with the game they played last. A friend who put in 3 hours or more also gets a "is really into ..." card. Playtime comes from the friend's total, so the game shown is their most recent one.
+- **Message notifications.** A new message now shows a card with what your friend wrote and a Reply button, and a Windows notification with the same text when Zruxr isn't in front (click it to open that chat). Friends are checked every 20 seconds instead of every minute. There is a Settings switch to hide the message text. Run `docs/friends-setup-6.sql` once in Supabase to show the text; without it you still get "name sent you a message".
+
+### Fixed
+
+- Games downloaded from a source now keep the same cover in the Library that the Downloads page showed. The Library used a stricter search and gave up on titles the Downloads page could find.
+
+## [3.5.0] - 2026-12-24
+
+### Added
+
+- **Profile cards.** Edit your profile from the Friends page: a short bio, a banner, an accent colour, up to 3 showcase games and up to 3 badges. Friends see it when they open your profile. Run `docs/friends-setup-4.sql` once in Supabase to switch it on.
+- **Achievements.** 22 of them (hours, games played, library size, one long game, finished games, favourites, friends, sources) in Bronze, Silver and Gold, with progress bars on the Stats page and a pop-up when you unlock one.
+- **Developer profile** for the project owner: a Developer tag, a Made Zruxr badge and an exclusive banner on their profile card. It is switched on from Supabase, so nobody can give it to themselves.
+- **Library search and A-Z bar.** A search box and your filters stay at the top while you scroll, and when sorted by name a letter bar jumps to any letter.
+- **New look for games without a cover:** a poster with the game's own icon (or a big initial) instead of a flat colour block.
+- **More ways to add a source.** Choose a list from a file on your PC, or paste it in. Big lists and slow links now work: the 8 MB limit is now 64 MB, and the timer only counts silence instead of the whole download.
+
+### Changed
+
+- **Discover is gone** from the Library, along with its setting.
+
+### Fixed
+
+- Jumping to a letter no longer hides the first row under the search bar.
+
+## [3.4.0] - 2026-12-23
+
+### Added
+
+- **Friends with pictures and messages.** You see each other's profile pictures, and each friend row has a **Message** button that opens a chat. A badge shows unread messages. Run `docs/friends-setup-3.sql` once in Supabase to switch it on (see docs/FRIENDS.md).
+- **Screenshot gallery.** Pick a game's screenshots folder and its newest pictures show in the Edit window. A click opens one.
+- **Milestones** on the Stats page (hours played, games played, one long game, games finished), plus an **I finished this game** box in the Edit window and a **Finished** filter in the Library.
+- **Find covers.** The Library gets a **No cover** filter and a **Find covers** button. Zruxr also retries missing covers every two days instead of every week.
+- **First-launch setup.** An empty Library now shows four steps (add games, add a source, connect a debrid account, pick a theme) and ticks them off as you go.
+- **Copy debug info** in Settings. It copies your version, system and recent errors, with no passwords, links or folder names, so you can paste it when you report a problem.
 - **TorBox support** next to Real-Debrid and AllDebrid. Zruxr creates the download, waits until TorBox has it ready, then downloads the biggest file inside the launcher.
 - **Controller and Big Picture mode.** Settings > Big Picture mode (or F11) goes full screen with a bigger layout. A controller moves around: D-pad or stick to move, A to select, B to go back, LB and RB to switch pages, Y to search.
+- **Library views.** Grid, List and Compact, next to the sort box. List is one row per game with the buttons on the right. Compact is small covers with names only. Zruxr remembers your choice.
+- **Custom theme.** Pick **Custom** in Settings > Theme, then choose a background, text and accent colour. Zruxr works out the panels, lines and muted text, and the window's title bar follows your background.
 - **Check files.** In a game's Edit window, it remembers every file the first time and compares later, so a missing or changed file shows up.
 - **Move game.** Moves a game Zruxr installed to another folder or drive. It checks the copy before deleting the original and changes nothing if anything is off.
 - **Notes and a screenshots folder** for each game, with an Open button.
 - **Copy save backups to a folder** (Settings), for example OneDrive or Dropbox. Each new backup is copied there too.
 - **Pick for me** button in the big panel chooses a random installed game and asks before starting it.
 
-**Also in 3.3.2 (views, themes, settings fix):**
-
-### Added
-
-- **Library view switch.** Grid, List and Compact, next to the sort box. List is one row per game with the buttons on the right. Compact is small covers with names only. Zruxr remembers your choice.
-- **Custom theme.** Pick **Custom** in Settings > Theme, then choose a background, text and accent colour. Zruxr works out the panels, lines and muted text, and the window's title bar follows your background.
-
 ### Fixed
 
-- **Fixed: settings did not save.** A bug made every settings change fail, so themes, toggles and sizes could silently do nothing. They save again, and a test now guards against it.
+- **Startup logo letters** were blocked by the app's security rules, so they all appeared at once. They animate one by one again.
+- **Settings did not save.** A bug made every settings change fail, so themes, toggles and sizes could silently do nothing. They save again, and a test now guards against it.
+- **Spacing.** The account picture sits centred in the side menu instead of against the edge, and the side menu and page have proper margins in a narrow window. The toolbar under the big panel no longer overlaps the stat cards when the window is narrow.
+
+## [3.3.1] - 2026-12-20
 
 ### Changed
 
 - **The window buttons no longer cover the panel.** The big panel now starts below them, and you can drag the window by the empty strip along the top.
 - **The panel's backdrop is the game's own art,** blurred and dimmed so the text stays readable. Games with no cover keep the big outlined letter.
 - **The Z logo has no dot any more,** and the app icon is a clean Z. Themes now tint the big panel, its backdrop and the page glow, so switching theme changes the whole look.
-- **Spacing fixes.** The account picture sits centred in the side menu instead of against the edge, and the side menu and page have proper margins in a narrow window.
 
-**Also in 3.3.2 (redesign):**
-
+## [3.3.0] - 2026-12-19
 
 ### Added
 
 - **A whole new look.** A side menu with icons replaces the top tabs, and a big rounded panel shows the game you played last: the title types in letter by letter, the cover tilts with your mouse, and there is a big Play button. Search, sort and the add buttons sit under it. Pages fade in, stats count up once, and the active menu item has a sliding marker.
-- **New logo and app icon.** A sharper Z with a cut corner and an accent dot. The dot follows your theme colour.
+- **New logo and app icon.**
 - **Six new themes:** Ember, Ocean, Rose, Volt, Nord and Sand (a warm light theme).
 - **Small touches.** Menu items show their shortcut keys, clicking the logo takes you to Library with a little bounce, and **Ctrl+K** (jump to any game, page or action) is restyled to match.
 
@@ -50,13 +130,12 @@ For versions before 1.2.4, see the [Releases](../../releases) page.
 
 - The code box on Library and Downloads, and the Classic layout.
 
-**Also in 3.3.2 (features):**
-
+## [3.2.0] - 2026-12-18
 
 ### Added
 
-- **Game save backup.** In a game's Edit window, pick the folder where it keeps its saves. Zruxr zips it after every play session and keeps the last 5, and you can press **Back up now** any time. **Restore** puts a backup back and first saves what was there, so you can undo it. Folders over 5000 files or 500 MB are refused.
-- **Real-Debrid and AllDebrid.** Connect an account in Settings and hosts that normally open in your browser (GoFile, MediaFire and so on) download inside Zruxr instead. If the service cannot get a link, Zruxr falls back to the browser pop-up. The token is stored encrypted and never reaches the page. TorBox is not supported.
+- **Game save backup.** In a game's Edit window, pick the folder where it keeps its saves. Zruxr zips it after every play session and keeps the last 5. Back up now and Restore are there too; restoring first saves what is there now, so you can undo it.
+- **Real-Debrid and AllDebrid.** Connect an account in Settings and hosts that normally open in your browser (GoFile, MediaFire and so on) download inside Zruxr. The token is kept encrypted on your PC.
 - **Launch options per game** (for example `-windowed`), in the Edit window.
 - **Add play time** for a game you played somewhere else. Time can only be added, not removed.
 - **Desktop shortcut** for a game. It starts the game through Zruxr, so play time still counts.

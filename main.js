@@ -1,15 +1,27 @@
 const { app, BrowserWindow, ipcMain, dialog, shell, protocol, net, nativeImage, Tray, Menu, Notification, safeStorage } = require('electron');
+
+// Defence in depth: every IPC handler answers only the launcher's own window (and only while it shows
+// our own page). There is just one such window and it can't navigate, but if that ever changed, no other
+// page or window could reach the handlers.
+{
+  const rawHandle = ipcMain.handle.bind(ipcMain);
+  ipcMain.handle = (channel, listener) => rawHandle(channel, (event, ...args) => {
+    const ok = typeof win !== 'undefined' && win && !win.isDestroyed() && event.sender === win.webContents && /^file:/i.test(event.sender.getURL());
+    if (!ok) throw new Error('Blocked: this window may not call the launcher.');
+    return listener(event, ...args);
+  });
+}
 const { spawn, execFile } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const { pathToFileURL } = require('url');
 const cloud = require('./cloud');
+const { libraryName } = require('./sources-parse');
 const scanner = require('./scanner');
 const { rankExes } = require('./exe-pick');
 const updater = require('./updater');
 const backupMod = require('./backup');
-const { createDiscover } = require('./discover');
 const sources = require('./sources');
 const { diagnose } = require('./diagnose');
 const gameInfo = require('./game-info');
@@ -29,6 +41,11 @@ app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 const pickedPaths = new Set();
 const savebackup = require('./savebackup');
 const gamefiles = require('./gamefiles');
+const { cleanMessage, cleanProfile } = require('./friends-util');
+const debuginfo = require('./debuginfo');
+const errorRing = debuginfo.makeRing(30);
+process.on('uncaughtException', (e) => { errorRing.add('main: ' + (e && e.message)); });
+process.on('unhandledRejection', (e) => { errorRing.add('main: ' + (e && e.message || e)); });
 const debridLib = require('./debrid');
 const isPicked = (p) => typeof p === 'string' && pickedPaths.has(p);
 const LAUNCHABLE_EXTS = new Set(['.exe', '.bat', '.cmd']);
@@ -72,12 +89,24 @@ const THEME_BARS = {
   nord: ['#1e222a', '#9aa5b8'],
   sand: ['#f3eee4', '#6e6250'],
 };
-function applyThemeBar(name) {
-  let bar = THEME_BARS[name] || THEME_BARS.dark;
+// Window buttons (minimise, maximise, close) are drawn by Windows over our top bar. Keep them clearly readable:
+// near-white on dark themes, near-black on light ones, whatever the theme's own muted tone is.
+function barSymbol(bg) {
+  const n = parseInt(String(bg).slice(1), 16);
+  const lum = (0.2126 * ((n >> 16) & 255) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255)) / 255;
+  return lum > 0.5 ? '#25252e' : '#dfe3ee';
+}
+function barFor(name) {
+  const bar = THEME_BARS[name] || THEME_BARS.dark;
+  let bg = bar[0];
   if (name === 'custom') {
     const ct = loadSettings().customTheme;
-    if (ct && HEX.test(ct.bg) && HEX.test(ct.text)) bar = [ct.bg, ct.text];
+    if (ct && HEX.test(ct.bg)) bg = ct.bg;
   }
+  return [bg, barSymbol(bg)];
+}
+function applyThemeBar(name) {
+  const bar = barFor(name);
   try {
     if (win && !win.isDestroyed()) {
       win.setBackgroundColor(bar[0]);
@@ -87,7 +116,7 @@ function applyThemeBar(name) {
 }
 
 const settingsFile = () => path.join(dataDir(), 'settings.json');
-const DEFAULT_SETTINGS = { cardSize: 'medium', startupAnimation: true, splashTrail: true, startWithWindows: false, sort: 'name', showDiscover: true, showDownloads: true, promoDismissed: false, downloadDir: '', theme: 'dark', closeToTray: true, notifyFriends: true, simpleHost: true, showHostWindow: false, collections: [], sounds: true, lastSeenVersion: '', dlLimit: 0, dlConnections: 4, dlParallel: 3, blurAdult: true, wishlist: [] };
+const DEFAULT_SETTINGS = { cardSize: 'medium', startupAnimation: true, splashTrail: true, startWithWindows: false, sort: 'name', showDownloads: true, promoDismissed: false, downloadDir: '', theme: 'dark', closeToTray: true, notifyFriends: true, simpleHost: true, showHostWindow: false, collections: [], sounds: true, lastSeenVersion: '', dlLimit: 0, dlConnections: 4, dlParallel: 3, blurAdult: true, wishlist: [] };
 
 // Settings are read from disk once and kept in memory; every write below updates the copy. (loadSettings()
 // is called all over the place, and reading + parsing the file each time made slow disks and antivirus stutter.)
@@ -485,6 +514,10 @@ async function autoCover(id) {
   } catch {
     img = null;
   }
+  // Same looser search the Downloads page uses, so a game never has a cover there and a placeholder here.
+  if (!img && sourcesApi && sourcesApi.coverFor) {
+    try { img = await sourcesApi.coverFor(before.name); } catch { img = null; }
+  }
   findingCover.delete(id);
 
   const games = loadLibrary();
@@ -761,7 +794,7 @@ async function addGameEntry(gamePath, name, meta) {
     return old.id;
   }
   const id = crypto.randomUUID();
-  const cleanName = (typeof name === 'string' ? name : '').trim().slice(0, 200);
+  const cleanName = libraryName(typeof name === 'string' ? name : '').trim().slice(0, 200);
   games.push({
     ...extra,
     id,
@@ -854,26 +887,7 @@ ipcMain.handle('scan:add', async (_e, paths) => {
   return withStatus(loadLibrary());
 });
 
-// ---------- Discover (popular on Steam) ----------
-const discoverDir = () => path.join(dataDir(), 'discover');
-let discoverInstance = null;
-const getDiscover = () =>
-  (discoverInstance ||= createDiscover({
-    net,
-    dir: discoverDir(),
-    cacheFile: path.join(dataDir(), 'discover.json'),
-    downloadFirstImage,
-  }));
-
-ipcMain.handle('discover:get', (_e, force) => getDiscover().get(!!force));
-
-ipcMain.handle('discover:open', (_e, id) => {
-  const appId = Number(id);
-  if (Number.isInteger(appId) && appId > 0) shell.openExternal(`https://store.steampowered.com/app/${appId}`);
-  return true;
-});
-
-ipcMain.handle('game:update', async (_e, { id, name, path: gamePath, coverSrc, resetCover, launchArgs, addMinutes, notes } = {}) => {
+ipcMain.handle('game:update', async (_e, { id, name, path: gamePath, coverSrc, resetCover, launchArgs, addMinutes, notes, finished } = {}) => {
   // Reject any file path that didn't come from our own file dialogs. The game's own current path is
   // fine (editing only the name or cover sends it back unchanged, also after a restart).
   const current = loadLibrary().find((g) => g.id === id);
@@ -890,6 +904,7 @@ ipcMain.handle('game:update', async (_e, { id, name, path: gamePath, coverSrc, r
     const clean = launchArgs.replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 400);
     if (clean) game.launchArgs = clean; else delete game.launchArgs;
   }
+  if (typeof finished === 'boolean') { if (finished) game.finished = true; else delete game.finished; }
   if (typeof notes === 'string') {
     const clean = notes.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, ' ').trim().slice(0, 600);
     if (clean) game.notes = clean; else delete game.notes;
@@ -1137,11 +1152,13 @@ ipcMain.handle('files:move', async (_e, id) => {
   if (running.has(id)) return { ok: false, error: 'Close the game first.' };
   const res = await dialog.showOpenDialog(win, { title: 'Move the game into which folder?', properties: ['openDirectory', 'createDirectory'] });
   if (res.canceled || !res.filePaths[0]) return { ok: true, canceled: true, games: withStatus(games) };
+  if (running.has(id)) return { ok: false, error: 'Close the game first.' }; // it may have been started while the folder dialog was open
   try {
     const from = path.resolve(g.install.dir);
     const to = await gamefiles.moveDir(from, res.filePaths[0]);
     const fresh = loadLibrary();
     const gg = fresh.find((x) => x.id === id);
+    if (!gg) return { ok: true, games: withStatus(fresh), to }; // removed from the library meanwhile: the files are still safely moved
     gg.path = gamefiles.rebase(gg.path, from, to);
     gg.install = { ...gg.install, dir: to, root: res.filePaths[0] };
     if (gg.install.file) gg.install.file = gamefiles.rebase(gg.install.file, from, to);
@@ -1167,6 +1184,40 @@ ipcMain.handle('shots:open', async (_e, id) => {
   if (!g || !g.shotsDir) return { ok: false, error: 'Choose the screenshots folder first.' };
   if (!fs.existsSync(g.shotsDir)) return { ok: false, error: 'That folder does not exist any more.' };
   const err = await shell.openPath(g.shotsDir);
+  return err ? { ok: false, error: err } : { ok: true };
+});
+const SHOT_EXT = /\.(png|jpe?g|webp|bmp)$/i;
+function newestShots(dir, max) {
+  const out = [];
+  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (!ent.isFile() || !SHOT_EXT.test(ent.name)) continue;
+    try { const st = fs.statSync(path.join(dir, ent.name)); if (st.size > 0 && st.size <= 25 * 1024 * 1024) out.push({ name: ent.name, mtime: st.mtimeMs }); } catch {}
+  }
+  return out.sort((a, b) => b.mtime - a.mtime).slice(0, max);
+}
+ipcMain.handle('shots:list', (_e, id) => {
+  const g = loadLibrary().find((x) => x.id === id);
+  if (!g || !g.shotsDir) return { ok: true, items: [] };
+  try {
+    const items = [];
+    for (const f of newestShots(g.shotsDir, 8)) {
+      try {
+        const img = nativeImage.createFromBuffer(fs.readFileSync(path.join(g.shotsDir, f.name)));
+        if (img.isEmpty()) continue;
+        const sz = img.getSize();
+        const thumb = img.resize({ width: 220, height: Math.max(1, Math.round(220 * sz.height / Math.max(1, sz.width))), quality: 'good' });
+        items.push({ name: f.name, mtime: f.mtime, thumb: 'data:image/jpeg;base64,' + thumb.toJPEG(75).toString('base64') });
+      } catch {}
+    }
+    return { ok: true, items };
+  } catch { return { ok: true, items: [] }; }
+});
+ipcMain.handle('shots:show', async (_e, id, name) => {
+  const g = loadLibrary().find((x) => x.id === id);
+  if (!g || !g.shotsDir || typeof name !== 'string' || name !== path.basename(name) || !SHOT_EXT.test(name)) return { ok: false };
+  const full = path.join(g.shotsDir, name);
+  if (!fs.existsSync(full)) return { ok: false };
+  const err = await shell.openPath(full);
   return err ? { ok: false, error: err } : { ok: true };
 });
 ipcMain.handle('shots:clear', (_e, id) => {
@@ -1216,12 +1267,12 @@ ipcMain.handle('settings:set', (_e, patch) => {
   if (typeof patch.splashTrail === 'boolean') next.splashTrail = patch.splashTrail;
   if (typeof patch.blurAdult === 'boolean') next.blurAdult = patch.blurAdult;
   if (Array.isArray(patch.wishlist)) next.wishlist = [...new Set(patch.wishlist.filter((x) => typeof x === 'string').map((x) => x.trim().slice(0, 200)).filter(Boolean))].slice(0, 300);
-  if (typeof patch.showDiscover === 'boolean') next.showDiscover = patch.showDiscover;
   if (typeof patch.showDownloads === 'boolean') next.showDownloads = patch.showDownloads;
   if (typeof patch.promoDismissed === 'boolean') next.promoDismissed = patch.promoDismissed;
   if (typeof patch.closeToTray === 'boolean') next.closeToTray = patch.closeToTray;
   if (typeof patch.welcomeSeen === 'boolean') next.welcomeSeen = patch.welcomeSeen;
   if (typeof patch.notifyFriends === 'boolean') next.notifyFriends = patch.notifyFriends;
+  if (typeof patch.notifyPreview === 'boolean') next.notifyPreview = patch.notifyPreview;
   if (typeof patch.simpleHost === 'boolean') next.simpleHost = patch.simpleHost;
   if (typeof patch.showHostWindow === 'boolean') next.showHostWindow = patch.showHostWindow;
   if (typeof patch.sounds === 'boolean') next.sounds = patch.sounds;
@@ -1237,7 +1288,10 @@ ipcMain.handle('settings:set', (_e, patch) => {
     next.customTheme = { bg: patch.customTheme.bg.toLowerCase(), text: patch.customTheme.text.toLowerCase(), accent: patch.customTheme.accent.toLowerCase() };
   }
   if (['grid', 'list', 'compact'].includes(patch.libView)) next.libView = patch.libView;
+  if (Array.isArray(patch.seenAch)) next.seenAch = patch.seenAch.filter((x) => typeof x === 'string' && /^[a-z0-9_]{1,40}$/.test(x)).slice(0, 80);
+  if (patch.profile) { const pc = cleanProfile(patch.profile); if (pc) next.profile = pc; }
   if (typeof patch.bigPicture === 'boolean') next.bigPicture = patch.bigPicture;
+  if (typeof patch.friendPopups === 'boolean') next.friendPopups = patch.friendPopups;
   if (THEME_BARS[patch.theme]) { next.theme = patch.theme; }
   if (typeof patch.downloadDir === 'string' && path.isAbsolute(patch.downloadDir)) next.downloadDir = patch.downloadDir;
   if (typeof patch.startWithWindows === 'boolean') {
@@ -1277,7 +1331,7 @@ ipcMain.handle('backup:import', async () => {
     if (['small', 'medium', 'large'].includes(s.cardSize)) next.cardSize = s.cardSize;
     if (['name', 'recent', 'played', 'added'].includes(s.sort)) next.sort = s.sort;
     if (THEME_BARS[s.theme]) { next.theme = s.theme; applyThemeBar(s.theme); }
-    for (const k of ['startupAnimation', 'splashTrail', 'showDiscover', 'showDownloads', 'closeToTray', 'notifyFriends', 'simpleHost', 'showHostWindow', 'sounds', 'blurAdult']) if (typeof s[k] === 'boolean') next[k] = s[k];
+    for (const k of ['startupAnimation', 'splashTrail', 'showDownloads', 'closeToTray', 'notifyFriends', 'simpleHost', 'showHostWindow', 'sounds', 'blurAdult']) if (typeof s[k] === 'boolean') next[k] = s[k];
     fs.mkdirSync(dataDir(), { recursive: true });
     writeSettings(next);
     for (const g of merged.games) if (!g.cover && g.path) queueCover(g.id);
@@ -1292,6 +1346,18 @@ ipcMain.handle('app:info', () => ({
   dataDir: dataDir(),
   packaged: app.isPackaged,
 }));
+
+ipcMain.handle('app:debugInfo', (_e, rendererErrors) => {
+  const extra = Array.isArray(rendererErrors) ? rendererErrors.slice(-10).map((t) => ({ at: Date.now(), text: 'page: ' + String(t).slice(0, 300) })) : [];
+  let srcCount = 0;
+  try { srcCount = JSON.parse(fs.readFileSync(path.join(dataDir(), 'sources.json'), 'utf8')).length; } catch {}
+  return debuginfo.buildReport({
+    version: app.getVersion(), packaged: app.isPackaged, platform: process.platform, arch: process.arch,
+    electron: process.versions.electron, chrome: process.versions.chrome,
+    games: loadLibrary().length, sources: srcCount, signedIn: cloud.isSignedIn(),
+    settings: loadSettings(), errors: errorRing.list().concat(extra),
+  });
+});
 
 ipcMain.handle('app:openDataFolder', () => shell.openPath(dataDir()));
 
@@ -1329,6 +1395,7 @@ ipcMain.handle('profile:pickAvatar', async () => {
     profile.avatars[key] = fileName;
     saveProfile(profile);
     removeAvatarFile(previous);
+    pushAvatar();
     return { ok: true, avatar: fileName };
   } catch (err) {
     return { ok: false, error: `Couldn't use that image: ${err.message}` };
@@ -1343,6 +1410,7 @@ ipcMain.handle('profile:removeAvatar', () => {
   delete profile.avatars[key];
   saveProfile(profile);
   removeAvatarFile(previous);
+  pushAvatar();
   return { ok: true, avatar: null };
 });
 
@@ -1405,6 +1473,7 @@ async function friendsCall(fn) {
   }
 }
 ipcMain.handle('friends:overview', () => friendsCall(() => cloud.friends.overview()));
+ipcMain.handle('friends:inbox', () => friendsCall(() => cloud.friends.inbox()));
 ipcMain.handle('friends:add', (_e, username) => {
   const name = String(username || '').trim().replace(/^@/, '');
   if (!USERNAME_RE.test(name)) return { ok: false, error: 'Usernames are 3 to 20 characters: letters, numbers, _ . and -' };
@@ -1441,20 +1510,98 @@ ipcMain.handle('friends:status', (_e, p) => {
   });
 });
 ipcMain.handle('friends:profile', (_e, id) => (friendIdOk(id) ? friendsCall(() => cloud.friends.profile(id)) : BAD));
+ipcMain.handle('friends:messages', (_e, id) => (friendIdOk(id) ? friendsCall(() => cloud.friends.messages(id)) : BAD));
+ipcMain.handle('friends:send', (_e, id, body) => {
+  const text = cleanMessage(body);
+  if (!friendIdOk(id) || !text) return BAD;
+  return friendsCall(() => cloud.friends.sendMessage(id, text));
+});
+
+// Your profile card (bio, banner, colour, showcase games, badges). Saved here, and sent to friends when the server has the upgrade.
+let cardPushed = '';
+async function pushCard() {
+  if (friendsOff || !cloud.isSignedIn()) return { ok: false, code: 'offline' };
+  const card = cleanProfile(loadSettings().profile);
+  if (!card) return { ok: true };
+  const key = `${String(cloud.email() || '').toLowerCase()}|${JSON.stringify(card)}`;
+  if (key === cardPushed) return { ok: true };
+  try { await cloud.friends.setProfile(card); cardPushed = key; return { ok: true }; } catch (e) { return { ok: false, code: /friends_set_profile|schema cache|does not exist/i.test(String(e && e.message)) ? 'not_set_up' : 'error' }; }
+}
+// Is this account flagged as the developer? Only the server can say, and only its owner can flag an account.
+ipcMain.handle('profile:isDev', async () => {
+  if (friendsOff || !cloud.isSignedIn()) return false;
+  try { return (await cloud.friends.isDev()) === true; } catch { return false; }
+});
+ipcMain.handle('profile:saveCard', async (_e, raw) => {
+  const card = cleanProfile(raw);
+  if (!card) return { ok: false, code: 'bad' };
+  writeSettings({ ...loadSettings(), profile: card });
+  const r = await pushCard();
+  return { ...r, card };
+});
+
+// A small copy of your profile picture (96 x 96, jpeg) goes to the server so friends can see it.
+// It is sent again only when it changes, and quietly skipped if the server has not been upgraded yet.
+let avatarPushed = '';
+function avatarDataUrl(fileName) {
+  const img = nativeImage.createFromPath(path.join(coversDir(), path.basename(fileName)));
+  if (img.isEmpty()) return null;
+  const { width, height } = img.getSize();
+  const side = Math.min(width, height);
+  const square = img.crop({ x: Math.floor((width - side) / 2), y: Math.floor((height - side) / 2), width: side, height: side });
+  return `data:image/jpeg;base64,${square.resize({ width: 96, height: 96, quality: 'best' }).toJPEG(82).toString('base64')}`;
+}
+async function pushAvatar() {
+  if (friendsOff || !cloud.isSignedIn()) return;
+  const file = currentAvatar();
+  const key = `${String(cloud.email() || '').toLowerCase()}|${file || ''}`;
+  if (key === avatarPushed) return;
+  try {
+    await cloud.friends.setAvatar(file ? avatarDataUrl(file) : null);
+    avatarPushed = key;
+  } catch { /* upgrade 3 not installed yet, or offline: try again next minute */ }
+}
+// A card saved before sign-in, or while offline, is sent the next time the friends check runs.
+function pushCardQuiet() { pushCard().catch(() => {}); }
 
 // ---------- Friends: notifications ----------
 // Every minute: look for new friend requests, game invites, and friends who just started a game you own.
 // Shows a Windows notification (if "Friend notifications" is on) and hands the fresh lists to the window.
 let friendsSeen = null; // first poll only learns what's already there, so you aren't spammed on startup
-function notify(title, body) {
+function notify(title, body, open) {
   if (!loadSettings().notifyFriends || !Notification.isSupported()) return;
   try {
     const n = new Notification({ title: String(title).slice(0, 80), body: String(body).slice(0, 160), silent: false });
-    n.on('click', () => { showWindow(); send('ui:open-tab', 'friends'); });
+    n.on('click', () => {
+      showWindow();
+      if (open && open.chat) send('ui:open-chat', open.chat); else send('ui:open-tab', 'friends');
+    });
     n.show();
   } catch { /* notifications are optional */ }
 }
+// The newest unread message from each friend, read without marking it read. Needs docs/friends-setup-all.sql;
+// without it messages still notify, just without their text.
+let previewOff = false;
+async function messagePreviews() {
+  if (previewOff) return new Map();
+  try {
+    const list = await cloud.friends.unreadPreview();
+    const map = new Map();
+    for (const p of Array.isArray(list) ? list : []) {
+      if (!p || typeof p.username !== 'string' || !friendIdOk(p.friendship)) continue;
+      const body = String(p.body || '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 140);
+      map.set(p.username, { id: p.friendship, body, count: Math.max(1, Number(p.count) || 1) });
+    }
+    return map;
+  } catch { previewOff = true; return new Map(); }
+}
+let pollBusy = false; // a slow server must not stack up checks, or the same message would notify twice
 async function pollFriends() {
+  if (pollBusy) return;
+  pollBusy = true;
+  try { await pollFriendsOnce(); } finally { pollBusy = false; }
+}
+async function pollFriendsOnce() {
   if (friendsOff || !cloud.isSignedIn()) { friendsSeen = null; return; }
   let d;
   try { d = await cloud.friends.overview(); } catch (err) {
@@ -1468,17 +1615,33 @@ async function pollFriends() {
     req: new Set((d.incoming || []).map((r) => r.id)),
     inv: new Set((d.invites || []).map((i) => i.id)),
     play: new Map((d.friends || []).filter((f) => f.playing).map((f) => [f.username, f.playing])),
+    unread: new Map((d.friends || []).map((f) => [f.username, Number(f.unread) || 0])),
   };
   if (friendsSeen && d.me && d.me.status !== 'busy') {
     for (const r of d.incoming || []) if (!friendsSeen.req.has(r.id)) notify('New friend request', `${r.username} wants to be your friend.`);
     for (const i of d.invites || []) if (!friendsSeen.inv.has(i.id)) notify(`${i.from} invited you to play`, i.game);
+    const fresh = [...cur.unread].filter(([name, n]) => n > (friendsSeen.unread.get(name) || 0));
+    if (fresh.length) {
+      const previews = await messagePreviews();
+      const seeing = win && !win.isDestroyed() && win.isVisible() && !win.isMinimized() && win.isFocused();
+      const showText = loadSettings().notifyPreview !== false;
+      for (const [name] of fresh) {
+        const p = previews.get(name);
+        const friend = (d.friends || []).find((f) => f.username === name);
+        const id = (p && p.id) || (friend && friend.id) || '';
+        send('friends:message', { id, username: name, body: p ? p.body : '', count: p ? p.count : 1 });
+        if (!seeing) notify(p && p.body && showText ? name : `${name} sent you a message`, p && p.body && showText ? p.body : 'Open Friends to read it.', id ? { chat: id } : null);
+      }
+    }
     for (const [name, game] of cur.play) {
       if (friendsSeen.play.get(name) !== game && owned.has(String(game).toLowerCase())) notify(`${name} is playing ${game}`, 'You have this game. Join them!');
     }
   }
   friendsSeen = cur;
+  pushAvatar();
+  pushCardQuiet();
 }
-setInterval(pollFriends, 60 * 1000);
+setInterval(pollFriends, 20 * 1000); // a message shows up within about 20 seconds
 
 // ---------- Game won't start: checks ----------
 function defenderCheck(dir) {
@@ -1578,13 +1741,13 @@ function createWindow() {
     height: 780,
     minWidth: 860,
     minHeight: 540,
-    backgroundColor: (THEME_BARS[loadSettings().theme] || THEME_BARS.dark)[0],
+    backgroundColor: barFor(loadSettings().theme)[0],
     title: 'Zruxr',
     icon: path.join(__dirname, 'build', 'icon.png'),
     autoHideMenuBar: true,
     // Dark custom title bar: window controls overlay the top-right corner.
     titleBarStyle: 'hidden',
-    titleBarOverlay: { color: (THEME_BARS[loadSettings().theme] || THEME_BARS.dark)[0], symbolColor: (THEME_BARS[loadSettings().theme] || THEME_BARS.dark)[1], height: 48 },
+    titleBarOverlay: { color: barFor(loadSettings().theme)[0], symbolColor: barFor(loadSettings().theme)[1], height: 48 },
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -1681,11 +1844,22 @@ app.whenReady().then(() => {
     const fresh = !fs.existsSync(settingsFile()) && !fs.existsSync(libraryFile());
     writeSettingsPatch({ welcomeSeen: !fresh });
   }
+  // Older entries (and scanned folders) can still carry download-site junk like "Free Download" in the name.
+  // Clean them once at startup so the Library, Stats and profiles all show the real title.
+  try {
+    const lib = loadLibrary();
+    let changed = false;
+    for (const g of lib) {
+      const nice = libraryName(g.name);
+      if (nice !== g.name) { g.name = nice; changed = true; }
+    }
+    if (changed) saveLibrary(lib);
+  } catch { /* the library is cleaned again next start */ }
   protocol.handle('cover', (request) => {
     const url = new URL(request.url);
     const fileName = path.basename(decodeURIComponent(url.pathname));
-    // cover://discover/<file> = Discover thumbnails, cover://shots/<file> = pictures for the Downloads hover panel
-    const dir = url.hostname === 'discover' ? discoverDir() : url.hostname === 'shots' ? path.join(dataDir(), 'gameinfo-img') : coversDir();
+    // cover://shots/<file> = pictures for the Downloads game page, anything else = saved covers
+    const dir = url.hostname === 'shots' ? path.join(dataDir(), 'gameinfo-img') : coversDir();
     const full = path.join(dir, fileName);
     return net.fetch(pathToFileURL(full).toString());
   });
@@ -1755,8 +1929,8 @@ app.whenReady().then(() => {
   }
 
   // Retry covers that weren't found earlier (e.g. the PC was offline).
-  // Games Steam doesn't know are only re-checked once a week.
-  const WEEK = 7 * 24 * 3600 * 1000;
+  // Games Steam doesn't know are re-checked every two days.
+  const WEEK = 2 * 24 * 3600 * 1000; // two days: a missing cover is worth another try soon
   for (const g of loadLibrary()) {
     const stale = !g.coverCheckedAt || Date.now() - new Date(g.coverCheckedAt).getTime() > WEEK;
     if (!g.cover && g.coverSource !== 'manual' && stale) queueCover(g.id);

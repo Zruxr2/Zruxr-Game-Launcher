@@ -302,6 +302,16 @@ const friends = {
   setStatus: (status, color) => rpc('friends_set_status', { p_status: status || null, p_color: color || null }),
   syncLibrary: (list) => rpc('friends_sync_library', { p_library: list }),
   profile: (id) => rpc('friends_profile', { friendship_id: id }),
+  // upgrade 3 (docs/friends-setup-3.sql)
+  isDev: () => rpc('friends_is_dev', {}),
+  setProfile: (c) => rpc('friends_set_profile', { p_bio: c.bio, p_banner: c.banner, p_accent: c.accent, p_showcase: c.showcase, p_badges: c.badges }),
+  setAvatar: (dataUrl) => rpc('friends_set_avatar', { p_avatar: dataUrl || null }),
+  sendMessage: (id, body) => rpc('friends_send_message', { p_friendship: id, p_body: body }),
+  messages: (id) => rpc('friends_messages', { p_friendship: id }),
+  // upgrade 6 (docs/friends-setup-6.sql): newest unread message per friend, without marking it read
+  unreadPreview: () => rpc('friends_unread_preview', {}),
+  // upgrade 8 (docs/friends-setup-8.sql): the last message with each friend, for the Messages list
+  inbox: () => rpc('friends_inbox', {}),
 };
 
 module.exports = { init, email, isSignedIn, signUp, signIn, signOut, sync, deleteGame, friends };

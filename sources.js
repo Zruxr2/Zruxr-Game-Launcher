@@ -24,7 +24,7 @@ const { recordSpeed, writeFileAtomic } = require('./install-utils');
 const { categorize } = require('./categories');
 const { spotlightScript } = require('./host-auto');
 
-const MAX_SOURCE_BYTES = 8 * 1024 * 1024; // a source list is text; never read more than this
+const MAX_SOURCE_BYTES = 64 * 1024 * 1024; // a source list is text; never read more than this
 const MAX_ITEMS_PER_SOURCE = 20000; // games kept per source, counted AFTER links we can't use are dropped
 const MAX_SCANNED_ITEMS = 60000; // how many entries of a list are looked at
 const RULES_VERSION = 3; // bump when the allowed hosts change: sources are then re-read once
@@ -66,10 +66,14 @@ function init({ send, dataDir, getDownloadDir, getSimpleHost, getShowHostWindow,
   const saveItems = (sid, items) => writeJson(path.join(cacheDir(), `${sid}.json`), items);
 
   // Reads a text response with a hard size cap and a timeout.
-  async function fetchText(url, { timeoutMs = 20000 } = {}) {
+  // The timer only counts silence: it restarts whenever data arrives, so a big list on a slow
+  // connection still finishes. Nothing may take longer than five minutes in total.
+  async function fetchText(url, { timeoutMs = 30000 } = {}) {
     if (!isHttpUrl(url)) throw new Error('Only http:// and https:// addresses can be added.');
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    let timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    const hardStop = setTimeout(() => ctrl.abort(), 5 * 60 * 1000);
+    const kick = () => { clearTimeout(timer); timer = setTimeout(() => ctrl.abort(), timeoutMs); };
     try {
       const res = await fetch(url, {
         signal: ctrl.signal,
@@ -92,20 +96,39 @@ function init({ send, dataDir, getDownloadDir, getSimpleHost, getShowHostWindow,
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
+        kick();
         total += value.length;
         if (total > MAX_SOURCE_BYTES) {
           reader.cancel().catch(() => {});
-          throw new Error('That page is too large to be a source list.');
+          throw new Error('That list is bigger than 64 MB, which is more than Zruxr can read. Try a smaller list.');
         }
         chunks.push(value);
       }
       return { text: Buffer.concat(chunks).toString('utf8'), contentType, finalUrl: res.url || url };
     } catch (e) {
-      if (e.name === 'AbortError') throw new Error('The site took too long to answer.');
+      if (e.name === 'AbortError') throw new Error('The site was too slow to send this list. Try again, or save the list as a file and use \u201cChoose a file\u201d.');
       throw e;
     } finally {
       clearTimeout(timer);
+      clearTimeout(hardStop);
     }
+  }
+
+  // A list that lives on this PC: a file the person picked, or text they pasted.
+  const localDir = () => path.join(dataDir(), 'sources-local');
+  function readLocalText(source) {
+    const file = source.local === 'file' ? source.file : path.join(localDir(), `${String(source.id).replace(/[^a-z0-9]/gi, '')}.txt`);
+    if (!file) throw new Error('This list has no file any more.');
+    let st;
+    try { st = fs.statSync(file); } catch { throw new Error('Could not find that file any more. Remove this source and add it again.'); }
+    if (st.size > MAX_SOURCE_BYTES) throw new Error('That file is bigger than 64 MB, which is more than Zruxr can read.');
+    return fs.readFileSync(file, 'utf8');
+  }
+  function scanLocal(source) {
+    const text = readLocalText(source);
+    const parsed = parseSource(text, '', 'https://local.invalid/');
+    if (!parsed) throw new Error('No downloadable files were found in that list.');
+    return { name: parsed.name || source.name, items: parsed.items, skipped: parsed.skipped };
   }
 
   // Reads one source address and returns { name, items, skipped }.
@@ -157,11 +180,11 @@ function init({ send, dataDir, getDownloadDir, getSimpleHost, getShowHostWindow,
 
   async function applyScan(source) {
     try {
-      const res = await scanSource(source.url);
+      const res = source.local ? scanLocal(source) : await scanSource(source.url);
       // Keep only games that have a link we can use (Pixeldrain, or a host opened in a window).
       res.items = onlyDownloadable(res.items).slice(0, MAX_ITEMS_PER_SOURCE);
       if (!res.items.length) throw new Error('No games with a downloadable link were found in this source.');
-      source.name = res.name || source.name || hostName(source.url);
+      source.name = res.name || source.name || (source.local ? 'My list' : hostName(source.url));
       source.count = res.items.length;
       source.skipped = res.skipped;
       source.error = null;
@@ -205,6 +228,39 @@ function init({ send, dataDir, getDownloadDir, getSimpleHost, getShowHostWindow,
     return source;
   });
 
+  // Add a list from a file on this PC.
+  ipcMain.handle('sources:addFile', async () => {
+    const win = getWindow && getWindow();
+    const res = await dialog.showOpenDialog(win, { title: 'Choose a source list', properties: ['openFile'], filters: [{ name: 'Source lists', extensions: ['json', 'txt', 'html', 'htm'] }, { name: 'All files', extensions: ['*'] }] });
+    if (res.canceled || !res.filePaths[0]) return null;
+    const file = res.filePaths[0];
+    const sources = loadSources();
+    if (sources.some((s) => s.local === 'file' && s.file === file)) throw new Error('That file is already added.');
+    const source = { id: id12('file:' + file + Date.now()), url: 'file: ' + path.basename(file), local: 'file', file, name: path.basename(file).replace(/\.[^.]+$/, ''), addedAt: new Date().toISOString(), updatedAt: null, count: 0, skipped: 0, error: null };
+    await applyScan(source);
+    if (source.error) throw new Error(source.error);
+    sources.push(source);
+    saveSources(sources);
+    return source;
+  });
+
+  // Add a list from text the person pasted.
+  ipcMain.handle('sources:addText', async (_e, rawText, rawName) => {
+    const text = String(rawText || '');
+    if (!text.trim()) throw new Error('Paste the list first.');
+    if (text.length > MAX_SOURCE_BYTES) throw new Error('That is more than 64 MB, which is more than Zruxr can read.');
+    const name = String(rawName || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 60) || 'Pasted list';
+    const sources = loadSources();
+    const source = { id: id12('text:' + Date.now() + text.length), url: 'pasted list', local: 'text', name, addedAt: new Date().toISOString(), updatedAt: null, count: 0, skipped: 0, error: null };
+    fs.mkdirSync(localDir(), { recursive: true });
+    writeFileAtomic(path.join(localDir(), `${source.id}.txt`), text);
+    await applyScan(source);
+    if (source.error) { try { fs.rmSync(path.join(localDir(), `${source.id}.txt`), { force: true }); } catch {} throw new Error(source.error); }
+    sources.push(source);
+    saveSources(sources);
+    return source;
+  });
+
   ipcMain.handle('sources:refresh', async (_e, sid) => {
     const sources = loadSources();
     const source = sources.find((s) => s.id === sid);
@@ -217,6 +273,7 @@ function init({ send, dataDir, getDownloadDir, getSimpleHost, getShowHostWindow,
   ipcMain.handle('sources:remove', (_e, sid) => {
     saveSources(loadSources().filter((s) => s.id !== sid));
     itemsCache.delete(sid);
+    try { fs.rmSync(path.join(localDir(), `${String(sid).replace(/[^a-z0-9]/gi, '')}.txt`), { force: true }); } catch {}
     try { fs.rmSync(path.join(cacheDir(), `${String(sid).replace(/[^a-z0-9]/gi, '')}.json`), { force: true }); } catch {}
     return true;
   });
@@ -301,7 +358,8 @@ function init({ send, dataDir, getDownloadDir, getSimpleHost, getShowHostWindow,
     return null;
   }
 
-  ipcMain.handle('sources:cover', async (_e, title) => {
+  // One lookup for both the Downloads cards and the Library, so a game never has art in one place and not the other.
+  async function lookupCover(title) {
     const query = searchTitle(String(title || '').slice(0, 300));
     if (query.length < 2) return null;
     const key = query.toLowerCase();
@@ -328,7 +386,8 @@ function init({ send, dataDir, getDownloadDir, getSimpleHost, getShowHostWindow,
     }).finally(() => pendingCovers.delete(key));
     pendingCovers.set(key, job);
     return job;
-  });
+  }
+  ipcMain.handle('sources:cover', (_e, title) => lookupCover(title));
 
   // ---------- Downloads ----------
   const downloads = new Map(); // id -> entry (see makeEntry)
@@ -1680,6 +1739,12 @@ function init({ send, dataDir, getDownloadDir, getSimpleHost, getShowHostWindow,
   });
 
   return {
+    // The cover the Downloads page found for this title (or finds it now): { buf, ext } or null.
+    async coverFor(title) {
+      const hit = await lookupCover(title);
+      if (!hit || !hit.file) return null;
+      try { return { buf: fs.readFileSync(path.join(coversDir(), hit.file)), ext: path.extname(hit.file) || '.jpg' }; } catch { return null; }
+    },
     setParallel(n) { MAX_ACTIVE = Math.max(1, Math.min(5, Math.round(Number(n) || 3))); pump(); },
     setConnections(n) { connections = Math.max(1, Math.min(8, Math.round(Number(n) || 4))); },
     setLimit(mbPerSecond) { limitBps = Math.max(0, Math.round(Number(mbPerSecond) || 0)) * 1024 * 1024; },
