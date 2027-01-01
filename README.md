@@ -14,6 +14,7 @@ A fast, dark game launcher for Windows. Point it at any `.exe` and Zruxr finds t
 ![Platform](https://img.shields.io/badge/platform-Windows-8d8d8d?style=flat-square&labelColor=0a0a0a)
 ![Electron](https://img.shields.io/badge/built%20with-Electron-8d8d8d?style=flat-square&labelColor=0a0a0a)
 ![License](https://img.shields.io/badge/license-MIT-8d8d8d?style=flat-square&labelColor=0a0a0a)
+[![Discord](https://img.shields.io/badge/Discord-join%20the%20server-8d8d8d?style=flat-square&labelColor=0a0a0a&logo=discord&logoColor=white)](https://discord.gg/Vs3CXtRqkw)
 
 <br />
 <br />
@@ -44,7 +45,7 @@ A fast, dark game launcher for Windows. Point it at any `.exe` and Zruxr finds t
 
 <br />
 
-**Jump to:** [Features](#features) · [Screenshots](#screenshots) · [Download](#download) · [Quick start](#quick-start) · [Friends](#friends-setup) · [Downloads in detail](#downloads-in-detail) · [Run from source](#run-from-source) · [Known limitations](#known-limitations) · [Contributing](#contributing)
+**Jump to:** [Features](#features) · [Screenshots](#screenshots) · [Download](#download) · [Quick start](#quick-start) · [Friends](#friends-setup) · [Downloads in detail](#downloads-in-detail) · [Run from source](#run-from-source) · [Known limitations](#known-limitations) · [Community](#community) · [Contributing](#contributing)
 
 ## Why Zruxr
 
@@ -372,6 +373,12 @@ Zruxr shows a red warning in **Downloads** when a finished file disappears soon 
 ## Responsible use
 
 Zruxr is a launcher and download manager. It doesn't include, host, recommend or index any games, and it ships with no sources. You choose what to add, and you're responsible for making sure you have the right to download and use it. Scan downloaded files with your own antivirus.
+
+## Community
+
+Questions, bug reports, ideas or just want to see what other people are playing? Join the Discord: **[https://discord.gg/Vs3CXtRqkw](https://discord.gg/Vs3CXtRqkw)**
+
+Bug reports are easiest with **Settings > Copy debug info** pasted in.
 
 ## Contributing
 
